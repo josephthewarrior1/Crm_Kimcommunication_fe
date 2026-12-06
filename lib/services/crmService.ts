@@ -174,6 +174,10 @@ export class CrmService extends ApiService {
     return this.get<Company[]>('/api/companies');
   }
 
+  async getCompanyById(id: string, signal?: AbortSignal): Promise<Company> {
+    return this.get<Company>(`/api/companies/${encodeURIComponent(id)}`, { signal });
+  }
+
   async getCompaniesList(params?: {
     search?: string;
     groupId?: string;
@@ -182,7 +186,7 @@ export class CrmService extends ApiService {
     sortOrder?: 'asc' | 'desc';
     page?: number;
     size?: number;
-  }): Promise<CompanyListResponse> {
+  }, signal?: AbortSignal): Promise<CompanyListResponse> {
     const searchParams = new URLSearchParams();
     if (params?.search) searchParams.set('search', params.search);
     if (params?.groupId) searchParams.set('groupId', params.groupId);
@@ -192,11 +196,11 @@ export class CrmService extends ApiService {
     if (params?.page) searchParams.set('page', String(params.page));
     if (params?.size) searchParams.set('size', String(params.size));
     const query = searchParams.toString();
-    return this.get<CompanyListResponse>(`/api/companies/list${query ? `?${query}` : ''}`);
+    return this.get<CompanyListResponse>(`/api/companies/list${query ? `?${query}` : ''}`, { signal });
   }
 
-  async getCompanyFilterOptions(): Promise<CompanyFilterOptionsResponse> {
-    return this.get<CompanyFilterOptionsResponse>('/api/companies/filter-options');
+  async getCompanyFilterOptions(signal?: AbortSignal): Promise<CompanyFilterOptionsResponse> {
+    return this.get<CompanyFilterOptionsResponse>('/api/companies/filter-options', { signal });
   }
 
   async createCompany(company: Partial<Company>, groupId?: number): Promise<Company> {

@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, ArrowUpRight, Building2, FolderTree, Globe, Loader2, MapPin, Phone, RefreshCw, Search, Server, Users } from 'lucide-react';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../../../components/ui/dialog';
 import { Company, CompanyBranch, Database } from '../../../../lib/types';
+import type { TagtogCompanyProfile } from '../../../../lib/directoryCompany';
 import { formatCompanyName } from '../../../../lib/utils/companyName';
 import { CompanyBranchesPanel } from './CompanyBranchesPanel';
 
 interface CompanyDetailModalProps {
+  tagtogProfile?: TagtogCompanyProfile;
   isOpen: boolean;
   onClose: () => void;
   company: Company;
@@ -44,7 +46,7 @@ function websiteUrl(value?: string) {
 export const CompanyDetailModal: React.FC<CompanyDetailModalProps> = props =>
   props.isOpen ? <CompanyDetailContent key={props.company.id} {...props} /> : null;
 
-function CompanyDetailContent({ isOpen, onClose, company, databases, contactsLoading = false, contactsError = false, onRetryContacts, onGoToEmployeeDetails }: CompanyDetailModalProps) {
+function CompanyDetailContent({ isOpen, onClose, company, databases, contactsLoading = false, contactsError = false, onRetryContacts, onGoToEmployeeDetails, tagtogProfile }: CompanyDetailModalProps) {
   const [activeTab, setActiveTab] = useState('profile');
   const [branches, setBranches] = useState<CompanyBranch[] | null>(null);
   const [branchFilter, setBranchFilter] = useState('all');
@@ -62,7 +64,7 @@ function CompanyDetailContent({ isOpen, onClose, company, databases, contactsLoa
     (branchFilter === 'all' || (branchFilter === 'unassigned' ? !contact.branch : String(contact.branch?.id) === branchFilter)) &&
     (!query || [contact.firstName, contact.lastName, contact.jobTitle, contact.mobilePhone].filter(Boolean).join(' ').toLocaleLowerCase().includes(query))
   );
-  const name = formatCompanyName(company.name) || 'Company tanpa nama';
+  const name = tagtogProfile?.displayName || formatCompanyName(company.name) || 'Company tanpa nama';
   const initials = (company.brandName || name).trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   const website = websiteUrl(company.website);
   const tabs = [
@@ -91,7 +93,7 @@ function CompanyDetailContent({ isOpen, onClose, company, databases, contactsLoa
               <p className="mb-1.5 text-xs text-slate-500">Companies / Detail company</p>
               <DialogTitle className="break-words">{name}</DialogTitle>
               <DialogDescription className="mt-1.5 break-words">
-                {company.brandName || 'Brand belum diisi'}{company.industry ? ` · ${company.industry}` : ''}
+                {tagtogProfile ? 'Profil bersama dari Direktori TAGTOG' : <>{company.brandName || 'Brand belum diisi'}{company.industry ? ` · ${company.industry}` : ''}</>}
               </DialogDescription>
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600">
                 <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -127,7 +129,29 @@ function CompanyDetailContent({ isOpen, onClose, company, databases, contactsLoa
         </div>
 
         <div ref={contentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain break-words bg-slate-50 p-4 sm:p-6">
-          <div role="tabpanel" id="company-detail-profile-panel" aria-labelledby="company-detail-profile-tab" hidden={activeTab !== 'profile'} tabIndex={0} className="outline-offset-4 focus-visible:outline-blue-600">
+          <div role="tabpanel" id="company-detail-profile-panel" aria-labelledby="company-detail-profile-tab" hidden={activeTab !== 'profile'} tabIndex={0} className="space-y-5 outline-offset-4 focus-visible:outline-blue-600">
+            {tagtogProfile && (
+              <section aria-label="Profil TAGTOG" data-testid="tagtog-company-profile" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
+                <h3 className="mb-5 flex items-center gap-2 text-base font-semibold text-slate-950">
+                  <Building2 aria-hidden="true" className="h-4 w-4 text-blue-700" />Direktori TAGTOG
+                </h3>
+                <dl className="grid gap-5 sm:grid-cols-2">
+                  <DataPoint label="Nama perusahaan">{tagtogProfile.displayName}</DataPoint>
+                  <DataPoint label="ID perusahaan TAGTOG">
+                    <code data-testid="tagtog-company-id" className="break-all text-xs">{tagtogProfile.id}</code>
+                  </DataPoint>
+                </dl>
+                <h4 className="mb-3 mt-6 border-t border-slate-100 pt-5 text-sm font-semibold text-slate-900">Record yang terhubung</h4>
+                <ul className="grid gap-3 sm:grid-cols-2">
+                  {tagtogProfile.links.map(link => (
+                    <li key={`${link.app}:${link.entity}:${link.legacyId}`} className="min-w-0 rounded-lg border border-slate-200 px-4 py-3">
+                      <p className="text-xs font-medium text-slate-600">{link.app} {link.entity} #{link.legacyId}</p>
+                      <p className="mt-1 break-words text-sm font-semibold text-slate-900">{link.originalName}</p>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_320px]">
               <div className="min-w-0 space-y-5">
                 <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">

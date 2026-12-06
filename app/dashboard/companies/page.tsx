@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { crmService } from '../../../lib/services/crmService';
 import { Company, Group, Database } from '../../../lib/types';
 import { Building2, Search, Plus, Loader2, Globe, Phone, MapPin, Edit2, Trash2, Users, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
@@ -12,7 +12,10 @@ import { EditCompanyModal } from './components/EditCompanyModal';
 import { DeleteCompanyConfirmModal } from './components/DeleteCompanyConfirmModal';
 import { CompanyDetailModal } from './components/CompanyDetailModal';
 import { formatCompanyName } from '../../../lib/utils/companyName';
+import { isCrmDirectorySourceId, isTagtogProfileForCompany, type TagtogCompanyProfile } from '../../../lib/directoryCompany';
+import { crmAuthHeaders } from '../../../lib/utils/tagtogAuth';
 import { normalizePhone } from '../database/utils/phoneHelper';
+import { companySearchTerm, getCompaniesWithDirectorySearch } from './companyDirectorySearch';
 
 export default function CompaniesPage() {
   const { isAdmin, isManager, isUser } = useAuth();
@@ -24,7 +27,12 @@ export default function CompaniesPage() {
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsError, setContactsError] = useState(false);
   const detailRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => detailRequest.current?.abort(), []);
+  const listRequest = useRef<AbortController | null>(null);
+  const directoryRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    detailRequest.current?.abort();
+    listRequest.current?.abort();
+  }, []);
   const [industryOptions, setIndustryOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -60,10 +68,70 @@ export default function CompaniesPage() {
 
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [detailCompany, setDetailCompany] = useState<Company | null>(null);
+  const [directoryProfiles, setDirectoryProfiles] = useState<Record<string, TagtogCompanyProfile>>({});
+  const directoryEnabled = process.env.NODE_ENV === 'development' &&
+    process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LOCAL === '1' && !isUser && (isAdmin || isManager);
+  const query = companySearchTerm(searchQuery);
+  const matchingDirectoryIds = directoryEnabled && query
+    ? Object.keys(directoryProfiles).filter(id => companySearchTerm(directoryProfiles[id].displayName).includes(query)).sort().join(',')
+    : '';
+
+  const refreshDirectoryProfiles = useCallback(async () => {
+    if (!directoryEnabled) return;
+    directoryRequest.current?.abort();
+    const controller = new AbortController();
+    directoryRequest.current = controller;
+    try {
+      const response = await fetch('/api/tagtog/directory-companies', {
+        cache: 'no-store',
+        headers: crmAuthHeaders({ 'X-TAGTOG-Request': '1' }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        if (!controller.signal.aborted && (response.status === 401 || response.status === 403)) setDirectoryProfiles({});
+        return;
+      }
+      const { profiles } = await response.json();
+      const verified = Object.entries(profiles || {}).filter(([id, profile]) =>
+        isCrmDirectorySourceId(id) && isTagtogProfileForCompany(profile, id),
+      ) as [string, TagtogCompanyProfile][];
+      if (!controller.signal.aborted) setDirectoryProfiles(Object.fromEntries(verified));
+    } catch {
+      // The native companies remain available when the local directory is offline.
+    }
+  }, [directoryEnabled]);
 
   useEffect(() => {
-    loadData();
-  }, [searchQuery, filterIndustry, filterGroup, currentPage, sortBy, sortOrder]);
+    if (!directoryEnabled) {
+      setDirectoryProfiles({});
+      return;
+    }
+    let timer: number | undefined;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => { void refreshDirectoryProfiles(); }, 50);
+    };
+    void refreshDirectoryProfiles();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      window.clearTimeout(timer);
+      directoryRequest.current?.abort();
+    };
+  }, [directoryEnabled, refreshDirectoryProfiles]);
+
+  useEffect(() => {
+    if (!directoryEnabled || !query) return;
+    const timer = window.setTimeout(() => { void refreshDirectoryProfiles(); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [directoryEnabled, query, refreshDirectoryProfiles]);
+
+  useEffect(() => {
+    void loadData();
+  }, [searchQuery, filterIndustry, filterGroup, currentPage, sortBy, sortOrder, matchingDirectoryIds]);
 
   useEffect(() => {
     const searchVal = searchParams.get('search');
@@ -78,10 +146,13 @@ export default function CompaniesPage() {
   }, [searchQuery, filterIndustry, filterGroup]);
 
   async function loadData() {
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
     setLoading(true);
     try {
       const [cData, filterData] = await Promise.all([
-        crmService.getCompaniesList({
+        getCompaniesWithDirectorySearch({
           search: searchQuery || undefined,
           industry: filterIndustry || undefined,
           groupId: filterGroup || undefined,
@@ -89,22 +160,24 @@ export default function CompaniesPage() {
           sortOrder,
           page: currentPage,
           size: itemsPerPage
-        }),
-        crmService.getCompanyFilterOptions()
+        }, matchingDirectoryIds ? matchingDirectoryIds.split(',') : [], controller.signal),
+        crmService.getCompanyFilterOptions(controller.signal)
       ]);
+      if (controller.signal.aborted) return;
       setCompanies(cData.items);
       setTotalItems(cData.total);
       setTotalPages(cData.totalPages);
       setGroups(filterData.groups.map(group => ({ id: group.id, name: group.name })));
       setIndustryOptions(filterData.industries);
-    } catch (err) {
-      toast.error('Failed to load companies data');
+    } catch {
+      if (!controller.signal.aborted) toast.error('Failed to load companies data');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 
   async function openCompanyDetail(company: Company) {
+    if (directoryProfiles[company.id]) void refreshDirectoryProfiles();
     detailRequest.current?.abort();
     const controller = new AbortController();
     detailRequest.current = controller;
@@ -344,7 +417,9 @@ export default function CompaniesPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {currentCompanies.map((c) => {
-                  const activeContactCount = c.contactCount || 0;
+                  const activeContactCount = c.contactCount;
+                  const directoryProfile = directoryEnabled ? directoryProfiles[c.id] : undefined;
+                  const localName = formatCompanyName(c.name);
 
                   return (
                   <tr
@@ -374,12 +449,20 @@ export default function CompaniesPage() {
                       )}
                     </td>
                     <td className="py-4 px-6 align-middle">
-                      <p className="text-sm font-bold text-slate-900 group-hover/row:text-blue-600 transition-colors">{formatCompanyName(c.name)}</p>
+                      <p className="text-sm font-bold text-slate-900 group-hover/row:text-blue-600 transition-colors">{directoryProfile?.displayName || localName}</p>
+                      {directoryProfile && (
+                        <p className="mt-1 text-xs text-slate-600">
+                          <span className="font-semibold text-blue-700">Direktori TAGTOG</span>
+                          {directoryProfile.displayName !== localName && <> · {localName}</>}
+                        </p>
+                      )}
                     </td>
                     <td className="py-4 px-6 text-sm align-middle">
                       <span className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-3 text-xs font-bold leading-none text-slate-700 shadow-sm">
                         <Users className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                        <span>{activeContactCount} {activeContactCount === 1 ? 'Contact' : 'Contacts'}</span>
+                        <span>{activeContactCount === undefined
+                          ? 'Kontak'
+                          : `${activeContactCount} ${activeContactCount === 1 ? 'Contact' : 'Contacts'}`}</span>
                       </span>
                     </td>
                     <td className="py-4 px-6 text-xs align-middle">
@@ -568,6 +651,7 @@ export default function CompaniesPage() {
             setDetailCompany(null);
           }}
           company={detailCompany}
+          tagtogProfile={directoryEnabled ? directoryProfiles[detailCompany.id] : undefined}
           databases={detailDatabases}
           contactsLoading={contactsLoading}
           contactsError={contactsError}
