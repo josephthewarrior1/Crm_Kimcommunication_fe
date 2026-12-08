@@ -69,20 +69,25 @@ export default function CompaniesPage() {
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [detailCompany, setDetailCompany] = useState<Company | null>(null);
   const [directoryProfiles, setDirectoryProfiles] = useState<Record<string, TagtogCompanyProfile>>({});
-  const directoryEnabled = process.env.NODE_ENV === 'development' &&
-    process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LOCAL === '1' && !isUser && (isAdmin || isManager);
+  const [directoryProfileQuery, setDirectoryProfileQuery] = useState('');
+  const directoryEnabled = (process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LIVE === '1' ||
+    (process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LOCAL === '1')) &&
+    !isUser && (isAdmin || isManager);
   const query = companySearchTerm(searchQuery);
   const matchingDirectoryIds = directoryEnabled && query
-    ? Object.keys(directoryProfiles).filter(id => companySearchTerm(directoryProfiles[id].displayName).includes(query)).sort().join(',')
+    ? Object.keys(directoryProfiles).filter(id => directoryProfileQuery === query ||
+      companySearchTerm(directoryProfiles[id].displayName).includes(query)).sort().join(',')
     : '';
 
-  const refreshDirectoryProfiles = useCallback(async () => {
+  const refreshDirectoryProfiles = useCallback(async (search = '') => {
     if (!directoryEnabled) return;
     directoryRequest.current?.abort();
     const controller = new AbortController();
     directoryRequest.current = controller;
     try {
-      const response = await fetch('/api/tagtog/directory-companies', {
+      const params = new URLSearchParams();
+      if (search) params.set('q', search);
+      const response = await fetch('/api/tagtog/directory-companies' + (params.size ? '?' + params : ''), {
         cache: 'no-store',
         headers: crmAuthHeaders({ 'X-TAGTOG-Request': '1' }),
         signal: controller.signal,
@@ -95,7 +100,10 @@ export default function CompaniesPage() {
       const verified = Object.entries(profiles || {}).filter(([id, profile]) =>
         isCrmDirectorySourceId(id) && isTagtogProfileForCompany(profile, id),
       ) as [string, TagtogCompanyProfile][];
-      if (!controller.signal.aborted) setDirectoryProfiles(Object.fromEntries(verified));
+      if (!controller.signal.aborted) {
+        setDirectoryProfiles(Object.fromEntries(verified));
+        setDirectoryProfileQuery(search);
+      }
     } catch {
       // The native companies remain available when the local directory is offline.
     }
@@ -125,7 +133,7 @@ export default function CompaniesPage() {
 
   useEffect(() => {
     if (!directoryEnabled || !query) return;
-    const timer = window.setTimeout(() => { void refreshDirectoryProfiles(); }, 250);
+    const timer = window.setTimeout(() => { void refreshDirectoryProfiles(query); }, 250);
     return () => window.clearTimeout(timer);
   }, [directoryEnabled, query, refreshDirectoryProfiles]);
 

@@ -1004,7 +1004,7 @@ export class CrmService extends ApiService {
 
   // --- FLAGGED IDENTITIES ("TIKUS" DETECTION) ---
   async getFlaggedIdentities(): Promise<FlaggedIdentity[]> {
-    return this.get<FlaggedIdentity[]>('/api/flagged-identities');
+    return this.get<FlaggedIdentity[]>('/api/flagged-identities/snapshot');
   }
 
   async getFlaggedIdentitiesList(params?: {

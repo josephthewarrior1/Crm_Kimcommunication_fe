@@ -305,8 +305,8 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
         || /^\/api\/auth(?:\/|$)/.test(pathname) && pathname !== '/api/auth/me') return errorJson(403, 'INVALID_API_PATH');
       if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return errorJson(403, 'INVALID_METHOD');
       const mutating = !['GET', 'HEAD'].includes(request.method);
-      // Legacy flag-list reads can update contacts, so they need the same browser intent check as writes.
-      const mutatingRead = /^\/api\/flagged-identities(?:\/list)?\/?$/.test(pathname);
+      // The legacy flag root read can update contacts and needs the same browser intent check as writes.
+      const mutatingRead = /^\/api\/flagged-identities\/?$/.test(pathname);
       if ((mutating || mutatingRead) && !sameOriginWrite(request, current.session, !mutating)) return errorJson(403, 'INVALID_CSRF');
       try {
         const headers = new Headers({ Authorization: 'Bearer ' + current.session.token, Accept: request.headers.get('accept') || 'application/json' });

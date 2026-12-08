@@ -463,7 +463,7 @@ test('Next request normalization preserves POST body and requires original brows
 
 test('flag reads require CSRF even though the legacy route uses GET or HEAD', async () => {
   const f = fixture(), signedIn = await login(f);
-  for (const path of ['/api/crm/api/flagged-identities', '/api/crm/api/flagged-identities/list']) {
+  for (const path of ['/api/crm/api/flagged-identities', '/api/crm/api/flagged-identities/']) {
     for (const method of ['GET', 'HEAD']) {
       const before = f.calls.length;
       for (const extra of [{}, { 'sec-fetch-site': 'cross-site' },
@@ -475,6 +475,20 @@ test('flag reads require CSRF even though the legacy route uses GET or HEAD', as
       assert.equal((await f.handlers.proxy(request(path, { method, headers: {
         cookie: signedIn.cookie, 'x-crm-csrf': signedIn.session.csrfToken, 'sec-fetch-site': 'same-origin'
       } }))).status, 200);
+    }
+  }
+});
+
+test('current flag data reads need a session but no write CSRF token', async () => {
+  const f = fixture(), signedIn = await login(f);
+  for (const route of ['list?status=confirmed', 'filter-options', 'snapshot']) {
+    const path = '/api/crm/api/flagged-identities/' + route;
+    for (const method of ['GET', 'HEAD']) {
+      const before = f.calls.length;
+      assert.equal((await f.handlers.proxy(request(path, { method }))).status, 401);
+      assert.equal(f.calls.length, before);
+      assert.equal((await f.handlers.proxy(request(path, { method, headers: { cookie: signedIn.cookie } }))).status, 200);
+      assert.equal(f.calls.at(-1).url, config.apiBaseUrl + '/api/flagged-identities/' + route);
     }
   }
 });

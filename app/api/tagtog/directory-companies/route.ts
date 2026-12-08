@@ -10,6 +10,9 @@ const localScopes = [
   { frontend: 'http://127.0.0.1:19743', crm: 'http://127.0.0.1:19742', directory: 'http://127.0.0.1:19740' },
 ];
 const batchSize = 8;
+const livePortal = 'https://portal.tagtog.id';
+const liveScope = { frontend: 'https://crm-staging.tagtog.id', crm: 'http://127.0.0.1:18057', directory: 'http://127.0.0.1:19740' };
+const maxProfiles = 24;
 
 function json(profiles: Partial<Record<string, TagtogCompanyProfile>>, status = 200) {
   return Response.json({ profiles }, { status, headers: { 'Cache-Control': 'private, no-store' } });
@@ -41,15 +44,18 @@ async function getDirectoryProfile(request: Request, directory: string, id: stri
 export async function GET(incoming: Request) {
   const callback = process.env.CRM_TAGTOG_CALLBACK_URL;
   const companyId = process.env.TAGTOG_DIRECTORY_COMPANY_ID;
-  const scope = localScopes.find(scope => callback === scope.frontend + '/api/tagtog/callback'
+  const live = process.env.NODE_ENV === 'production' && process.env.TAGTOG_DIRECTORY_LIVE === '1' &&
+    process.env.TAGTOG_PORTAL_URL === livePortal && companyId === '1';
+  const local = process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LOCAL === '1' &&
+    process.env.TAGTOG_PORTAL_URL === localPortal;
+  const scope = (live ? [liveScope] : local ? localScopes : []).find(scope => callback === scope.frontend + '/api/tagtog/callback'
     && process.env.API_BASE_URL === scope.crm && process.env.TAGTOG_DIRECTORY_ORIGIN === scope.directory);
-  if (process.env.NODE_ENV !== 'development' || process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LOCAL !== '1' ||
-      process.env.NEXT_PUBLIC_TAGTOG_SSO_ENABLED !== 'true' || process.env.TAGTOG_PORTAL_URL !== localPortal ||
+  if (process.env.NEXT_PUBLIC_TAGTOG_SSO_ENABLED !== 'true' ||
       !scope || !callback || !companyId || !/^[1-9]\d*$/.test(companyId) || process.env.TAGTOG_COMPANY_ID !== companyId) {
     return json({}, 404);
   }
 
-  const request = normalizeTagtogNextRequest(incoming, callback);
+  const request = normalizeTagtogNextRequest(incoming, callback, process.env.CRM_TAGTOG_TRUSTED_PROXY_PORT);
   const url = new URL(request.url);
   if (url.origin !== scope.frontend) return json({}, 404);
 
@@ -70,14 +76,19 @@ export async function GET(incoming: Request) {
       return json({}, 403);
     }
 
-    const response = await fetchDirectory(scope.directory, '/source-ids/CRM/Company', key);
+    const search = url.searchParams.get('q')?.trim() ?? '';
+    if (search.length > 160 || search.split(/\s+/).length > 12) return json({}, 400);
+    const lookupQuery = new URLSearchParams({ q: search, limit: String(maxProfiles) });
+    const sourceIdsPath = '/source-ids/CRM/Company';
+    const response = await fetchDirectory(scope.directory, live || search ? sourceIdsPath + '?' + lookupQuery : sourceIdsPath, key);
     if (!response.ok) return json({}, 503);
     const { ids: linkedIds }: { ids: unknown } = await response.json();
     if (!Array.isArray(linkedIds)) return json({}, 503);
     const filter = url.searchParams.get('ids');
     const requestedIds = filter === null ? null : new Set(filter.split(','));
     const ids = Array.from(new Set(linkedIds.filter(isCrmDirectorySourceId)))
-      .filter(id => !requestedIds || requestedIds.has(id));
+      .filter(id => !requestedIds || requestedIds.has(id))
+      .slice(0, maxProfiles);
 
     const profiles: Record<string, TagtogCompanyProfile> = {};
     for (let offset = 0; offset < ids.length; offset += batchSize) {
