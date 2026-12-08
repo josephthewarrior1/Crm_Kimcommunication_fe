@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const source = readFileSync(new URL('../lib/server/tagtogSso.ts', import.meta.url), 'utf8');
 const output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true } }).outputText;
 const mod = { exports: {} };
-new Function('require', 'module', 'exports', output)(require, mod, mod.exports);
+new Function('require', 'module', 'exports', output)(createRequire(new URL('../lib/server/tagtogSso.ts', import.meta.url)), mod, mod.exports);
 const { createTagtogHandlers, newTagtogStore, safeTagtogReturnTo, normalizeTagtogNextRequest, tagtogCookieNames } = mod.exports;
 const origin = 'http://127.0.0.1:8188';
 const config = { enabled: true, portalUrl: 'http://127.0.0.1:4180', callbackUrl: origin + '/api/tagtog/callback', apiBaseUrl: 'http://127.0.0.1:8186', clientId: 'crm-local' };
@@ -30,7 +30,7 @@ function fixture(options = {}) {
     assert.ok(String(url).startsWith(config.apiBaseUrl + '/api/'), 'Only the pinned local backend is contacted');
     calls.push({ url: String(url), init });
     if (String(url).endsWith('/api/tagtog/exchange')) return options.exchange ? options.exchange() : body({ token, expiresAt: new Date(now + 3600000).toISOString(), ...user });
-    if (String(url).endsWith('/api/auth/me')) return options.me ? options.me() : body({ ...user, password: 'never-return-this', secret: 'never-return-this' });
+    if (String(url).endsWith('/api/auth/me')) return options.me ? options.me(init) : body({ ...user, password: 'never-return-this', secret: 'never-return-this' });
     if (String(url).endsWith('/api/auth/logout')) { if (options.logoutFail) throw new Error('Local service unavailable'); return body({ signedOut: true }); }
     if (/\/api\/events\/[1-9]\d*$/.test(String(url))) return options.event ? options.event() : body({ id: Number(String(url).split('/').at(-1)) });
     return options.proxy ? options.proxy() : body({ items: [] });
@@ -38,14 +38,16 @@ function fixture(options = {}) {
   const handlers = createTagtogHandlers({ ...config, ...options.config }, { store, fetch: fetcher, now: () => now });
   return { handlers, store, calls, advance: milliseconds => { now += milliseconds; } };
 }
-function start(f, returnTo = '/dashboard/events?eventId=7') {
-  const response = f.handlers.start(request('/api/tagtog/start?returnTo=' + encodeURIComponent(returnTo)));
+async function start(f, returnTo = '/dashboard/events?eventId=7', cookie = '') {
+  const response = await f.handlers.start(request('/api/tagtog/start?returnTo=' + encodeURIComponent(returnTo), {
+    headers: cookie ? { cookie } : undefined,
+  }));
   assert.equal(response.status, 303);
   const authorize = new URL(response.headers.get('location'));
   return { cookie: getCookie(response, cookieNames.transaction), state: authorize.searchParams.get('state'), response, authorize };
 }
 async function login(f) {
-  const tx = start(f);
+  const tx = await start(f);
   const response = await f.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + tx.state, { headers: { cookie: tx.cookie } }));
   assert.equal(response.status, 303);
   assert.equal(response.headers.get('location'), origin + '/dashboard/events?eventId=7');
@@ -55,10 +57,10 @@ async function login(f) {
   return { cookie, response, session: await sessionResponse.json() };
 }
 
-test('disabled or unsafe configuration fails without an upstream request', () => {
+test('disabled or unsafe configuration fails without an upstream request', async () => {
   for (const changed of [{ enabled: false }, { portalUrl: 'http://example.test' }, { callbackUrl: origin + '/wrong' }, { apiBaseUrl: 'http://127.0.0.1:8186/path' }]) {
     const f = fixture({ config: changed });
-    const response = f.handlers.start(request('/api/tagtog/start'));
+    const response = await f.handlers.start(request('/api/tagtog/start'));
     assert.ok(response.status === 303 || response.status === 503);
     assert.equal(f.calls.length, 0);
     assert.equal(f.store.transactions.size, 0);
@@ -68,6 +70,78 @@ test('disabled or unsafe configuration fails without an upstream request', () =>
 test('returnTo resumes dashboard paths and rejects open redirects or encoded tricks', () => {
   assert.equal(safeTagtogReturnTo('/dashboard/events?eventId=7'), '/dashboard/events?eventId=7');
   for (const value of ['https://example.test', '//example.test', '/dashboard-evil', '/dashboard/../../login', '/dashboard/%2f%2fevil', '/dashboard/\\evil', '/dashboard?x=%250a', '/login', '/dashboard#token', '/dashboard\n']) assert.equal(safeTagtogReturnTo(value), '/dashboard');
+});
+
+test('only the explicitly enabled CRM pane can be framed by its exact TAGTOG parent', async () => {
+  const { getCrmSettingsEmbedOrigin } = require('../lib/server/crmSettingsEmbed.cjs');
+  const nextConfig = require('../next.config.js');
+  const configurations = [
+    ['http://127.0.0.1:19720', 'http://127.0.0.1:19743/api/tagtog/callback'],
+    ['https://portal.tagtog.id', 'https://crm-staging.tagtog.id/api/tagtog/callback'],
+  ];
+
+  for (const [portalOrigin, callback] of configurations) {
+    const env = {
+      CRM_TAGTOG_SETTINGS_EMBED_ORIGIN: portalOrigin, TAGTOG_PORTAL_URL: portalOrigin,
+      CRM_TAGTOG_CALLBACK_URL: callback, NEXT_PUBLIC_TAGTOG_SSO_ENABLED: 'true',
+    };
+    assert.equal(getCrmSettingsEmbedOrigin(env), portalOrigin);
+    for (const changed of [
+      { CRM_TAGTOG_SETTINGS_EMBED_ORIGIN: '*' },
+      { TAGTOG_PORTAL_URL: portalOrigin + '.outside.test' },
+      { CRM_TAGTOG_CALLBACK_URL: callback + '?open=1' },
+      { NEXT_PUBLIC_TAGTOG_SSO_ENABLED: 'false' },
+    ]) assert.equal(getCrmSettingsEmbedOrigin({ ...env, ...changed }), null);
+  }
+
+  const keys = ['CRM_TAGTOG_SETTINGS_EMBED_ORIGIN', 'TAGTOG_PORTAL_URL', 'CRM_TAGTOG_CALLBACK_URL', 'NEXT_PUBLIC_TAGTOG_SSO_ENABLED'];
+  const original = keys.map(key => [key, process.env[key]]);
+  try {
+    const [portalOrigin, callback] = configurations[0];
+    Object.assign(process.env, {
+      CRM_TAGTOG_SETTINGS_EMBED_ORIGIN: portalOrigin, TAGTOG_PORTAL_URL: portalOrigin,
+      CRM_TAGTOG_CALLBACK_URL: callback, NEXT_PUBLIC_TAGTOG_SSO_ENABLED: 'true',
+    });
+    assert.deepEqual(await nextConfig.headers(), [{
+      source: '/tagtog/settings', headers: [
+        { key: 'Content-Security-Policy', value: 'frame-ancestors ' + portalOrigin },
+        { key: 'Cache-Control', value: 'private, no-store' },
+      ],
+    }]);
+    delete process.env.CRM_TAGTOG_SETTINGS_EMBED_ORIGIN;
+    assert.equal((await nextConfig.headers())[0].headers[0].value, "frame-ancestors 'none'");
+  } finally {
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('settings return target is exact and standard viewer routing stays separate', async () => {
+  const settingsPath = '/tagtog/settings';
+  assert.equal(safeTagtogReturnTo(settingsPath), '/dashboard');
+  assert.equal(safeTagtogReturnTo(settingsPath, true), settingsPath);
+  for (const path of [settingsPath + '?open=1', settingsPath + '/', settingsPath + '#admin', '//evil.test' + settingsPath]) {
+    assert.equal(safeTagtogReturnTo(path, true), '/dashboard');
+  }
+
+  const viewer = () => body({ ...user, roles: ['USER'] });
+  for (const fixtureMe of [undefined, viewer]) {
+    const f = fixture({ config: { settingsEmbedEnabled: true }, me: fixtureMe });
+    const tx = await start(f, settingsPath);
+    const response = await f.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + tx.state, {
+      headers: { cookie: tx.cookie },
+    }));
+    assert.equal(response.headers.get('location'), origin + settingsPath);
+  }
+
+  const standalone = fixture({ config: { settingsEmbedEnabled: true }, me: viewer });
+  const tx = await start(standalone, '/dashboard/users');
+  const response = await standalone.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + tx.state, {
+    headers: { cookie: tx.cookie },
+  }));
+  assert.equal(response.headers.get('location'), origin + '/dashboard/events');
 });
 
 test('HTTPS reverse proxy normalization requires the configured loopback port and exact forwarded origin', () => {
@@ -92,8 +166,8 @@ test('HTTPS reverse proxy normalization requires the configured loopback port an
   }
 });
 
-test('start uses browser-bound state, server-held verifier, exact callback and no-store', () => {
-  const f = fixture(), tx = start(f);
+test('start uses browser-bound state, server-held verifier, exact callback and no-store', async () => {
+  const f = fixture(), tx = await start(f);
   assert.equal(tx.authorize.origin, config.portalUrl);
   assert.equal(tx.authorize.pathname, '/sso/authorize');
   assert.equal(tx.authorize.searchParams.get('client_id'), 'crm-local');
@@ -106,8 +180,102 @@ test('start uses browser-bound state, server-held verifier, exact callback and n
   assert.match(tx.response.headers.get('cache-control'), /no-store/);
 });
 
+test('retained access renews a rejected native session through TAGTOG without a grace period', async () => {
+  for (const rejectedStatus of [401, 403]) {
+    const replacement = 'b'.repeat(43), settingsPath = '/tagtog/settings';
+    let invalidated = false;
+    const f = fixture({
+      config: { settingsEmbedEnabled: true },
+      exchange: () => body({ token: invalidated ? replacement : token, expiresAt: '2026-10-21T06:00:00Z' }),
+      me: init => invalidated && init.headers.Authorization === 'Bearer ' + token
+        ? body({ error: 'old native token invalidated' }, rejectedStatus) : body(user),
+    });
+    const previous = await login(f);
+    invalidated = true;
+
+    const renewal = await start(f, settingsPath, previous.cookie);
+    assert.equal(f.calls.at(-1).init.headers.Authorization, 'Bearer ' + token);
+    assert.equal(renewal.authorize.origin, config.portalUrl);
+    assert.equal(renewal.authorize.pathname, '/sso/authorize');
+    assert.equal(renewal.authorize.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(getCookie(renewal.response, cookieNames.session), cookieNames.session + '=');
+    assert.equal(f.store.sessions.size, 0);
+    const old = await f.handlers.proxy(request('/api/crm/api/users/list', { headers: { cookie: previous.cookie } }));
+    assert.equal(old.status, 401);
+
+    const completed = await f.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + renewal.state, {
+      headers: { cookie: renewal.cookie },
+    }));
+    assert.equal(completed.headers.get('location'), origin + settingsPath);
+    const current = getCookie(completed, cookieNames.session);
+    assert.notEqual(current, previous.cookie);
+    assert.equal(f.calls.at(-1).init.headers.Authorization, 'Bearer ' + replacement);
+    const reopened = await f.handlers.session(request('/api/tagtog/session', { headers: { cookie: current, 'X-TAGTOG-Request': '1' } }));
+    assert.equal(reopened.status, 200);
+  }
+});
+
+test('a native session shortcut uses the current CRM role and the exact settings path', async () => {
+  let roles = ['ADMIN'];
+  const f = fixture({ config: { settingsEmbedEnabled: true }, me: () => body({ ...user, roles }) });
+  const current = await login(f);
+  for (const [role, path, expected] of [
+    ['ADMIN', '/dashboard/users', '/dashboard/users'],
+    ['USER', '/dashboard/users', '/dashboard/events'],
+    ['USER', '/tagtog/settings', '/tagtog/settings'],
+  ]) {
+    roles = [role];
+    const response = await f.handlers.start(request('/api/tagtog/start?returnTo=' + encodeURIComponent(path), {
+      headers: { cookie: current.cookie, Authorization: 'Bearer injected' },
+    }));
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('location'), origin + expected);
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.equal(f.calls.at(-1).url, config.apiBaseUrl + '/api/auth/me');
+    assert.equal(f.calls.at(-1).init.headers.Authorization, 'Bearer ' + token);
+    assert.equal(f.store.transactions.size, 0);
+  }
+});
+
+test('an unavailable or invalid native profile cannot bypass validation or trigger a new grant', async () => {
+  for (const unhealthy of [
+    () => body({ detail: 'internal' }, 503),
+    () => body({ detail: 'internal' }, 429),
+    () => body({ id: 23, roles: ['SUPER_ADMIN'] }),
+    () => { throw new Error('upstream unavailable'); },
+  ]) {
+    let me = () => body(user);
+    const f = fixture({ me: () => me() });
+    const current = await login(f);
+    me = unhealthy;
+    const response = await f.handlers.start(request('/api/tagtog/start', { headers: { cookie: current.cookie } }));
+    assert.equal(response.headers.get('location'), origin + '/login?ssoError=unavailable');
+    assert.equal(getCookie(response, cookieNames.session), '');
+    assert.equal(f.store.transactions.size, 0);
+    assert.equal(f.store.sessions.size, 1, 'An outage does not revoke the app session');
+  }
+});
+
+test('an existing-session shortcut cannot reuse a session removed during the native check', async () => {
+  let me = () => body(user);
+  const f = fixture({ me: () => me() });
+  const current = await login(f);
+  let confirmProfile;
+  me = () => new Promise(resolve => { confirmProfile = resolve; });
+  const reopening = f.handlers.start(request('/api/tagtog/start', { headers: { cookie: current.cookie } }));
+  assert.equal((await f.handlers.logout(request('/api/tagtog/logout', {
+    method: 'POST', headers: { cookie: current.cookie, origin, 'x-crm-csrf': current.session.csrfToken },
+  }))).status, 200);
+  confirmProfile(body(user));
+  const response = await reopening;
+  assert.equal(response.headers.get('location'), origin + '/login?ssoError=expired');
+  assert.equal(f.store.sessions.size, 0);
+  assert.equal(f.store.transactions.size, 0);
+});
+
 test('separate company instances keep distinct cookies even on the same localhost host', async () => {
-  const a=fixture(), txA=start(a);
+  const a=fixture(), txA=await start(a);
   const otherOrigin='http://127.0.0.1:8488';
   const otherConfig={...config,clientId:'crm-company-b',callbackUrl:otherOrigin+'/api/tagtog/callback'};
   const namesB=tagtogCookieNames(otherConfig);
@@ -115,7 +283,7 @@ test('separate company instances keep distinct cookies even on the same localhos
   assert.notEqual(cookieNames.transaction,namesB.transaction);
   assert.deepEqual(tagtogCookieNames(config),cookieNames);
   const b=fixture({config:otherConfig});
-  const startedB=b.handlers.start(new Request(otherOrigin+'/api/tagtog/start'));
+  const startedB=await b.handlers.start(new Request(otherOrigin+'/api/tagtog/start'));
   const txB=getCookie(startedB,namesB.transaction),stateB=new URL(startedB.headers.get('location')).searchParams.get('state');
   assert.ok(txB.startsWith(namesB.transaction+'='));
   const both=txA.cookie+'; '+txB;
@@ -128,7 +296,7 @@ test('separate company instances keep distinct cookies even on the same localhos
 
 test('callback rejects absent browser binding, mismatched state and duplicates before exchange', async () => {
   for (const issue of ['missing-cookie', 'wrong-state', 'duplicate-code']) {
-    const f = fixture(), tx = start(f);
+    const f = fixture(), tx = await start(f);
     const response = await f.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + (issue === 'wrong-state' ? 'w'.repeat(43) : tx.state) + (issue === 'duplicate-code' ? '&code=' + code : ''), { headers: issue === 'missing-cookie' ? {} : { cookie: tx.cookie } }));
     assert.equal(new URL(response.headers.get('location')).pathname, '/login');
     assert.equal(f.calls.length, 0);
@@ -136,13 +304,13 @@ test('callback rejects absent browser binding, mismatched state and duplicates b
 });
 
 test('callback consumes the transaction before exchange so replay and expired callbacks fail', async () => {
-  const f = fixture(), tx = start(f);
+  const f = fixture(), tx = await start(f);
   const req = () => request('/api/tagtog/callback?code=' + code + '&state=' + tx.state, { headers: { cookie: tx.cookie } });
   await f.handlers.callback(req());
   const replay = await f.handlers.callback(req());
   assert.match(replay.headers.get('location'), /ssoError=expired/);
   assert.equal(f.calls.filter(call => call.url.endsWith('/api/tagtog/exchange')).length, 1);
-  const expired = fixture(), old = start(expired); expired.advance(300001);
+  const expired = fixture(), old = await start(expired); expired.advance(300001);
   assert.match((await expired.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + old.state, { headers: { cookie: old.cookie } }))).headers.get('location'), /expired/);
   assert.equal(expired.calls.length, 0);
 });
@@ -164,7 +332,7 @@ test('successful callback retains CRM token server-side and returns only a sanit
 
 test('mapping, access denial and service errors use fixed friendly reasons without upstream bodies', async () => {
   for (const [status, reason] of [[409, 'link_required'], [403, 'access_denied'], [401, 'expired'], [503, 'unavailable']]) {
-    const f = fixture({ exchange: () => body({ password: 'do-not-expose' }, status) }), tx = start(f);
+    const f = fixture({ exchange: () => body({ password: 'do-not-expose' }, status) }), tx = await start(f);
     const response = await f.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + tx.state, { headers: { cookie: tx.cookie } }));
     assert.equal(response.headers.get('location'), origin + '/login?ssoError=' + reason);
     assert.ok(!(await response.text()).includes('do-not-expose'));
@@ -269,7 +437,7 @@ test('Next localhost URL is canonicalized only with exact configured loopback Ho
   const next = new Request('http://localhost:8188/api/tagtog/start?returnTo=%2Fdashboard', { headers: { host: '127.0.0.1:8188' } });
   const normalized = normalizeTagtogNextRequest(next, config.callbackUrl);
   assert.equal(normalized.url, origin + '/api/tagtog/start?returnTo=%2Fdashboard');
-  assert.equal(f.handlers.start(normalized).status, 303);
+  assert.equal((await f.handlers.start(normalized)).status, 303);
   for (const [url, headers] of [
     ['http://localhost:8188/api/tagtog/start', { host: 'attacker.example', 'x-forwarded-host': '127.0.0.1:8188' }],
     ['http://localhost:9999/api/tagtog/start', { host: '127.0.0.1:8188' }],
@@ -278,7 +446,7 @@ test('Next localhost URL is canonicalized only with exact configured loopback Ho
     ['http://localhost:8188/api/tagtog/start', { 'x-forwarded-host': '127.0.0.1:8188' }]
   ]) {
     const incoming = new Request(url, { headers });
-    assert.equal(f.handlers.start(normalizeTagtogNextRequest(incoming, config.callbackUrl)).status, 503);
+    assert.equal((await f.handlers.start(normalizeTagtogNextRequest(incoming, config.callbackUrl))).status, 503);
   }
   assert.equal(normalizeTagtogNextRequest(new Request('http://localhost:8188/api/tagtog/start', { headers: { host: 'secure.example' } }), 'https://secure.example/api/tagtog/callback').url, 'http://localhost:8188/api/tagtog/start');
 });
@@ -344,7 +512,7 @@ test('data-sync handoff uses configured portal/client and only live native read 
   const f = fixture({ config: { portalUrl: 'https://workspace.example.test', clientId: 'crm-company-a' } });
   // The fixture callback is independent of the configured client name.
   const names = tagtogCookieNames({ ...config, clientId: 'crm-company-a' });
-  const started = f.handlers.start(request('/api/tagtog/start'));
+  const started = await f.handlers.start(request('/api/tagtog/start'));
   const state = new URL(started.headers.get('location')).searchParams.get('state');
   const completed = await f.handlers.callback(request('/api/tagtog/callback?code=' + code + '&state=' + state,
     { headers: { cookie: getCookie(started, names.transaction) } }));

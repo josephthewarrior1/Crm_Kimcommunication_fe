@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { CRM_SETTINGS_PATH, getCrmSettingsEmbedOrigin } from './crmSettingsEmbed.cjs';
 
 const OPAQUE = /^[A-Za-z0-9_-]{43}$/;
 const CODE = /^[A-Za-z0-9_-]{32,512}$/;
@@ -7,7 +8,7 @@ type CrmUser = { id: number; username: string; email: string; fullName: string; 
 type Transaction = { state: string; verifier: string; returnTo: string; expires: number };
 type Session = { token: string; csrf: string; expires: number };
 export type TagtogStore = { transactions: Map<string, Transaction>; sessions: Map<string, Session> };
-export interface TagtogConfig { enabled: boolean; portalUrl: string; callbackUrl: string; apiBaseUrl: string; clientId: string }
+export interface TagtogConfig { enabled: boolean; portalUrl: string; callbackUrl: string; apiBaseUrl: string; clientId: string; settingsEmbedEnabled?: boolean }
 
 /** Browser cookies have host/path scope, so localhost ports need distinct instance names. */
 export function tagtogCookieNames(config: Pick<TagtogConfig, 'clientId' | 'callbackUrl'>) {
@@ -18,7 +19,8 @@ type Dependencies = { store?: TagtogStore; fetch?: typeof fetch; now?: () => num
 
 export function newTagtogStore(): TagtogStore { return { transactions: new Map(), sessions: new Map() }; }
 
-export function safeTagtogReturnTo(value: unknown): string {
+export function safeTagtogReturnTo(value: unknown, settingsEmbedEnabled = false): string {
+  if (settingsEmbedEnabled && value === CRM_SETTINGS_PATH) return value;
   if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/dashboard')
     || /[\\\u0000-\u0020\u007f#]/.test(value) || /%(?:2f|5c|25|0[0-9a-f]|1[0-9a-f]|7f)/i.test(value)) return '/dashboard';
   try {
@@ -71,6 +73,11 @@ function publicUser(value: unknown): CrmUser | null {
   return { id: Number(user.id), username: user.username.slice(0, 160), email: typeof user.email === 'string' ? user.email.slice(0, 320) : '',
     fullName: typeof user.fullName === 'string' ? user.fullName.slice(0, 240) : '', roles: [...user.roles],
     allowedEventIds: Array.isArray(user.allowedEventIds) ? user.allowedEventIds.filter(id => Number.isSafeInteger(id) && id > 0) : [] };
+}
+
+function profileDestination(returnTo: string, user: CrmUser): string {
+  return returnTo === CRM_SETTINGS_PATH || user.roles.some(role => role === 'ADMIN' || role === 'MANAGER')
+    ? returnTo : '/dashboard/events';
 }
 
 export function createTagtogHandlers(config: TagtogConfig, dependencies: Dependencies = {}) {
@@ -187,22 +194,41 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
       return new Response(null, { status: 303, headers: { ...PRIVATE, Location: new URL(params.has('logout') ? '/logout' : '/', portal!).href } });
     },
 
-    start(request: Request): Response {
+    async start(request: Request): Promise<Response> {
       if (!available(request)) return loginError(request, 'unavailable');
       cleanup();
       const params = new URL(request.url).searchParams;
       if (request.method !== 'GET' || Array.from(params.keys()).some(key => key !== 'returnTo') || params.getAll('returnTo').length > 1) return loginError(request, 'invalid');
+      const returnTo = safeTagtogReturnTo(params.get('returnTo'), config.settingsEmbedEnabled);
       const existing = active(request);
-      if (existing) return new Response(null, { status: 303, headers: { ...PRIVATE, Location: new URL(safeTagtogReturnTo(params.get('returnTo')), callback!.origin).href } });
+      if (existing) {
+        try {
+          // An IAM grant change can invalidate the native token before the CRM browser cookie expires.
+          const response = await upstream('/api/auth/me', {
+            headers: { Authorization: 'Bearer ' + existing.session.token, Accept: 'application/json' },
+          });
+          const user = response.status === 200 ? publicUser(await response.json()) : null;
+          if (store.sessions.get(existing.id) !== existing.session || existing.session.expires <= now()) {
+            return loginError(request, 'expired');
+          }
+          if (user) {
+            const location = new URL(profileDestination(returnTo, user), callback!.origin).href;
+            return new Response(null, { status: 303, headers: { ...PRIVATE, Location: location } });
+          }
+          if (response.status !== 401 && response.status !== 403) return loginError(request, 'unavailable');
+          store.sessions.delete(existing.id);
+        } catch { return loginError(request, 'unavailable'); }
+      }
       const oldId = cookie(request, TX_COOKIE);
       if (oldId) store.transactions.delete(oldId);
       if (store.transactions.size >= 1000) return loginError(request, 'unavailable');
       const id = randomBytes(32).toString('base64url'), verifier = randomBytes(32).toString('base64url'), state = randomBytes(32).toString('base64url');
-      store.transactions.set(id, { state, verifier, returnTo: safeTagtogReturnTo(params.get('returnTo')), expires: now() + 300000 });
+      store.transactions.set(id, { state, verifier, returnTo, expires: now() + 300000 });
       const location = new URL('/sso/authorize', portal!);
       location.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: callback!.href, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state }).toString();
       const headers = new Headers({ ...PRIVATE, Location: location.href });
       headers.append('Set-Cookie', cookieHeader(TX_COOKIE, id, 300));
+      if (existing) headers.append('Set-Cookie', cookieHeader(SESSION_COOKIE, '', 0));
       return new Response(null, { status: 303, headers });
     },
 
@@ -235,7 +261,8 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
         if (old) { store.sessions.delete(old.id); await revoke(old.session.token); }
         const sessionId = randomBytes(32).toString('base64url'), sessionExpires = Math.min(expires, now() + 12 * 3600000);
         store.sessions.set(sessionId, { token: data.token, csrf: randomBytes(32).toString('base64url'), expires: sessionExpires });
-        const destination = user.roles.includes('ADMIN') || user.roles.includes('MANAGER') ? transaction.returnTo : '/dashboard/events';
+        const returnTo = safeTagtogReturnTo(transaction.returnTo, config.settingsEmbedEnabled);
+        const destination = profileDestination(returnTo, user);
         const headers = new Headers({ ...PRIVATE, Location: new URL(destination, callback!.origin).href });
         headers.append('Set-Cookie', cookieHeader(TX_COOKIE, '', 0));
         headers.append('Set-Cookie', cookieHeader(SESSION_COOKIE, sessionId, Math.max(1, Math.floor((sessionExpires - now()) / 1000))));
@@ -303,7 +330,8 @@ function currentHandlers() {
   return createTagtogHandlers({ enabled: process.env.NEXT_PUBLIC_TAGTOG_SSO_ENABLED === 'true',
     portalUrl: process.env.TAGTOG_PORTAL_URL || 'http://127.0.0.1:4180',
     callbackUrl: process.env.CRM_TAGTOG_CALLBACK_URL || 'http://127.0.0.1:8188/api/tagtog/callback',
-    apiBaseUrl: process.env.API_BASE_URL || 'http://127.0.0.1:8186', clientId: process.env.TAGTOG_CLIENT_ID || 'crm-local' }, { store });
+    apiBaseUrl: process.env.API_BASE_URL || 'http://127.0.0.1:8186', clientId: process.env.TAGTOG_CLIENT_ID || 'crm-local',
+    settingsEmbedEnabled: getCrmSettingsEmbedOrigin() !== null }, { store });
 }
 function nextRequest(request: Request) {
   return normalizeTagtogNextRequest(request,
