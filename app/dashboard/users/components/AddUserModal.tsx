@@ -1,21 +1,23 @@
 import React, { useState } from 'react';
-import { X, User, Mail, Shield, Eye, EyeOff, Loader2, UserPlus, ShieldCheck } from 'lucide-react';
+import { X, User, Mail, Eye, EyeOff, Loader2, UserPlus, ShieldCheck } from 'lucide-react';
+import { roleLabels, type CrmRole } from './crmRoles';
 
 interface AddUserModalProps {
   isOpen: boolean;
+  role: CrmRole;
   onClose: () => void;
   onSubmit: (data: {
     username: string;
     email: string;
     fullName: string;
     password: string;
-    role: string;
   }) => Promise<void>;
   loading: boolean;
 }
 
 export const AddUserModal: React.FC<AddUserModalProps> = ({
   isOpen,
+  role,
   onClose,
   onSubmit,
   loading
@@ -25,7 +27,6 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [role, setRole] = useState('USER');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -37,8 +38,7 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
       username: username.trim(),
       email: email.trim(),
       fullName: fullName.trim(),
-      password,
-      role
+      password
     });
   };
 
@@ -48,7 +48,7 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
         <div className="ms-modal-header flex items-center gap-3 pr-14">
           <h3 className="ms-modal-title flex items-center gap-2">
             <UserPlus className="w-5 h-5 text-blue-650" />
-            Add User Account
+            Tambah {roleLabels[role]}
           </h3>
           <button
             onClick={onClose}
@@ -111,25 +111,6 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">User Role *</label>
-            <div className="relative">
-              <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400">
-                <Shield className="w-4 h-4" />
-              </span>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 bg-slate-55 border border-slate-200 focus:border-blue-500 rounded-md text-slate-750 focus:outline-none transition-all text-xs normal-case font-semibold cursor-pointer"
-                required
-              >
-                <option value="USER">USER (Read-only)</option>
-                <option value="MANAGER">PIC (Read/Write)</option>
-                <option value="ADMIN">ADMIN (Full Control)</option>
-              </select>
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Password *</label>
@@ -189,7 +170,7 @@ export const AddUserModal: React.FC<AddUserModalProps> = ({
               className="ms-modal-primary"
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-              Add User
+              Tambah {roleLabels[role]}
             </button>
           </div>
         </form>

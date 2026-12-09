@@ -9,6 +9,7 @@ import { crmService } from '../../../../lib/services/crmService';
 import { getViewerAllowedEventIds, saveViewerAllowedEventIds } from '../../../../lib/utils/viewerAccessHelper';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../../../../components/ui/dialog';
 import { toast } from 'sonner';
+import { crmRoleLabel, primaryCrmRole } from './crmRoles';
 
 interface ManageViewerEventsModalProps {
   isOpen: boolean;
@@ -125,7 +126,9 @@ export const ManageViewerEventsModal: React.FC<ManageViewerEventsModalProps> = (
   };
 
   if (!targetUser) return null;
-  const isAdmin = targetUser.roles?.includes('ADMIN');
+  const role = primaryCrmRole(targetUser.roles);
+  const isAdmin = role === 'ADMIN';
+  const assignsPic = isAdmin || role === 'MANAGER';
   const name = targetUser.fullName || targetUser.username;
   const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const allVisibleSelected = events.length > 0 && events.every((event) => selectedIds.includes(event.id));
@@ -141,15 +144,15 @@ export const ManageViewerEventsModal: React.FC<ManageViewerEventsModalProps> = (
         <DialogHeader>
           <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-blue-600">
             <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            User management
+            Akun CRM
           </div>
-          <DialogTitle>{isAdmin ? 'Penugasan event' : 'Event access'}</DialogTitle>
+          <DialogTitle>{assignsPic ? 'Penugasan PIC' : 'Akses event klien'}</DialogTitle>
           <DialogDescription>
             {isAdmin
-              ? 'Pilih event yang ditangani user ini sebagai PIC.'
-              : targetUser.roles?.includes('MANAGER')
-                ? 'Pilih event yang dapat diakses dan ditangani user ini sebagai PIC.'
-                : 'Pilih event yang dapat diakses oleh user ini.'}
+              ? 'Admin CRM dapat membuka semua event. Centang event yang ditangani admin ini sebagai PIC.'
+              : assignsPic
+                ? 'Centang event yang akan ditangani staf kantor ini sebagai PIC.'
+                : 'Centang event yang boleh dilihat klien ini.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -163,17 +166,11 @@ export const ManageViewerEventsModal: React.FC<ManageViewerEventsModalProps> = (
               <p className="break-words text-xs text-slate-500">{targetUser.email || `@${targetUser.username}`}</p>
             </div>
             <div className="flex max-w-[35%] flex-wrap justify-end gap-1">
-              {(targetUser.roles?.length ? targetUser.roles : ['USER']).map((role) => (
-                <span key={role} className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600">{role === 'MANAGER' ? 'PIC' : role}</span>
+              {targetUser.roles?.map((role) => (
+                <span key={role} className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600">{crmRoleLabel(role)}</span>
               ))}
             </div>
           </div>
-
-          {isAdmin && (
-            <p className="mx-4 mt-3 shrink-0 text-xs leading-relaxed text-slate-500 sm:mx-6">
-              Admin tetap memiliki akses ke seluruh event. Pilihan ini menentukan penugasan PIC.
-            </p>
-          )}
 
           <div className="shrink-0 space-y-3 px-4 pb-3 pt-4 sm:px-6">
             <div className="relative">

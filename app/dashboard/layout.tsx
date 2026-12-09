@@ -106,7 +106,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'Activity Logs', path: '/dashboard/audit-logs', icon: History },
     { name: 'Data Cleaner', path: '/dashboard/data-cleaner', icon: Wand2 },
     { name: 'Target', path: '/dashboard/targets', icon: Target },
-    { name: centralAccounts ? 'Pengguna di TAGTOG' : 'User Management', path: '/dashboard/users', icon: User },
+    { name: centralAccounts ? 'Pengguna di TAGTOG' : 'Akun CRM', path: '/dashboard/users', icon: User },
   ];
 
   const filteredMenuItems = menuItems.filter((item) => {
@@ -239,7 +239,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <div className="space-y-1 p-1.5">
                     {isAdmin && (
                       <Link href="/dashboard/users" onClick={() => setDropdownOpen(false)} className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-                        <UserPlus aria-hidden="true" className="h-4 w-4 text-slate-500" />{centralAccounts ? 'Kelola pengguna di TAGTOG' : 'Create User Account'}
+                        <UserPlus aria-hidden="true" className="h-4 w-4 text-slate-500" />{centralAccounts ? 'Kelola pengguna di TAGTOG' : 'Kelola akun CRM'}
                       </Link>
                     )}
                     {renderTagtogLinks()}

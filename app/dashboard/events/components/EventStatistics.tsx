@@ -167,7 +167,7 @@ export const EventStatistics: React.FC<EventStatisticsProps> = ({
   const showMissingPicAccessWarning = () => {
     setConfirmConfig({
       title: "Belum Ada PIC Event",
-      description: "Belum ada user yang ditugaskan sebagai PIC untuk event ini.\n1. Buka Dashboard > Users.\n2. Klik Event Access pada admin/PIC yang akan menangani leads.\n3. Checklist event ini, lalu simpan.",
+      description: "Buka daftar PIC kantor di pengaturan akun CRM. Pilih staf yang akan menangani leads, buka penugasan PIC, lalu centang event ini dan simpan.",
       onConfirm: () => {}
     });
   };
