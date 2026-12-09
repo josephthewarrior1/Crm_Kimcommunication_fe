@@ -16,6 +16,7 @@ import { ReminderTable } from './components/ReminderTable';
 import { ReminderDdayTable } from './components/ReminderDdayTable';
 import { CreateEventModal } from './components/CreateEventModal';
 import { EmsSyncDialog } from './components/EmsSyncDialog';
+import { TagtogEmsSyncDialog } from './components/TagtogEmsSyncDialog';
 import { PmsSyncDialog } from './components/PmsSyncDialog';
 import type { SyncDestination } from './components/SyncDestinationField';
 import { EditEventModal } from './components/EditEventModal';
@@ -230,6 +231,7 @@ export default function EventsPage() {
   const [syncDestination, setSyncDestination] = useState<SyncDestination>('');
   const [editSyncDestination, setEditSyncDestination] = useState<SyncDestination>('');
   const [isEmsSyncOpen, setIsEmsSyncOpen] = useState(false);
+  const [syncedEventRevision, setSyncedEventRevision] = useState(0);
   const [emsEventId, setEmsEventId] = useState<number>(0);
   const [editEmsEventId, setEditEmsEventId] = useState<number>(0);
 
@@ -1577,7 +1579,7 @@ export default function EventsPage() {
             )}
           </div>
 
-          {tagtogSsoEnabled && <TagtogEventSyncPanel eventId={selectedEvent.id} canManage={!isViewer} />}
+          {tagtogSsoEnabled && <TagtogEventSyncPanel key={syncedEventRevision} eventId={selectedEvent.id} canManage={!isViewer} />}
 
           <EventPicPanel
             users={eligiblePicUsers}
@@ -1652,14 +1654,15 @@ export default function EventsPage() {
                 Tujuan import &amp; sync: <strong>{selectedEvent.syncDestination === 'participant' ? 'Database Peserta' : selectedEvent.syncDestination === 'company' ? 'Database Perusahaan' : 'Belum ditentukan'}</strong>
               </span>
               {!isViewer && !selectedEvent.syncDestination && <button type="button" onClick={() => openEditEventModal(selectedEvent)} className="text-sm font-semibold text-blue-700 underline">Atur jenis event</button>}
-              {!isViewer && selectedEvent?.emsEventId && selectedEvent.emsEventId > 0 && (
+              {!isViewer && (tagtogSsoEnabled || Number(selectedEvent.emsEventId) > 0) && (
                 <button
-                  onClick={() => { if (tagtogSsoEnabled) { openTagtogDataSync(selectedEvent.id); return; } setIsEmsSyncOpen(true); }}
+                  type="button"
+                  onClick={() => setIsEmsSyncOpen(true)}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg transition-all"
-                  title={tagtogSsoEnabled ? 'Periksa dan sinkronkan hubungan proyek, event, dan peserta melalui TAGTOG' : `Sinkronisasi data peserta dari ${selectedEvent.emsSource === 'V2' ? 'EMS Baru' : 'EMS Lama'}`}
+                  title={tagtogSsoEnabled ? 'Pilih event EMS dan tinjau peserta sebelum sinkronisasi' : `Sinkronisasi data peserta dari ${selectedEvent.emsSource === 'V2' ? 'EMS Baru' : 'EMS Lama'}`}
                 >
-                  <Loader2 className={`w-4 h-4 ${loadingParticipants ? 'animate-spin' : ''}`} />
-                  {tagtogSsoEnabled ? 'Sync melalui TAGTOG' : `Preview & Sync ${selectedEvent.emsSource === 'V2' ? 'EMS Baru' : 'EMS Lama'}`}
+                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                  {tagtogSsoEnabled ? 'Preview & Sync EMS' : `Preview & Sync ${selectedEvent.emsSource === 'V2' ? 'EMS Baru' : 'EMS Lama'}`}
                 </button>
               )}
               {participantsTotal > 0 && (
@@ -1943,6 +1946,15 @@ export default function EventsPage() {
         onSubmit={handleCreateEvent}
       />
 
+      {tagtogSsoEnabled && !isViewer && isEmsSyncOpen && selectedEvent && <TagtogEmsSyncDialog
+        key={selectedEvent.id}
+        eventId={selectedEvent.id}
+        onClose={() => setIsEmsSyncOpen(false)}
+        onSynced={() => {
+          refreshParticipants();
+          setSyncedEventRevision(revision => revision + 1);
+        }}
+      />}
       <EmsSyncDialog
         isOpen={isEmsSyncOpen && !tagtogSsoEnabled}
         event={selectedEvent}

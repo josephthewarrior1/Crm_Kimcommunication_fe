@@ -164,3 +164,32 @@ test('PIC assignment does not perform an unreviewed legacy EMS sync', () => {
 test('sandbox production preview routes are absent from the release source', () => {
   assert.equal(fs.existsSync(path.join(root, 'app', 'preview')), false);
 });
+
+test('the CRM dialog refreshes participants only for a completion from its own EMS frame and event', () => {
+  const origin = 'https://portal.example.test';
+  const frameWindow = {};
+  const updates = [], effects = [];
+  const state = [{ status: 'ready', frame: { origin, src: origin + '/integrations/crm-event' } }, 0, false];
+  const jsx = (type, props) => ({ type, props });
+  let receive, syncs = 0;
+  const { TagtogEmsSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
+    react: { useEffect: fn => effects.push(fn), useRef: () => ({ current: { contentWindow: frameWindow } }),
+      useState: () => [state.shift(), value => updates.push(value)] },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/components/ui/dialog': { Dialog() {}, DialogContent() {}, DialogHeader() {}, DialogTitle() {} },
+  }, { window: { addEventListener(type, fn) { assert.equal(type, 'message'); receive = fn; }, removeEventListener() {} } });
+  const view = TagtogEmsSyncDialog({ eventId: 26, onSynced: () => syncs++, onClose() { assert.fail('Keep the result visible'); } });
+  assert.equal(view.props.open, true);
+  effects[1]();
+  const message = { origin, source: frameWindow, data: { type: 'tagtog.crm-event-sync.completed', crmEventId: 26 } };
+  receive({ ...message, source: {} });
+  receive({ ...message, origin: 'https://foreign.example.test' });
+  receive({ ...message, data: { ...message.data, crmEventId: 25 } });
+  receive({ ...message, data: { type: 'unrelated', crmEventId: 26 } });
+  assert.equal(syncs, 0);
+  assert.deepEqual(updates, []);
+  receive({ ...message, data: { type: 'tagtog.crm-event-sync.busy', crmEventId: 26, busy: true } });
+  receive(message);
+  assert.deepEqual(updates, [true, false]);
+  assert.equal(syncs, 1);
+});

@@ -567,6 +567,29 @@ test('data-sync rejects invalid IDs, duplicate/context substitution and foreign 
   assert.equal(f.calls.length, 0);
 });
 
+test('CRM event dialog resolves the configured, scoped frame only after authentication and event access', async () => {
+  const f = fixture({ config: { portalUrl: 'https://workspace.example.test' } });
+  const endpoint = '/api/tagtog/data-sync/embed';
+  assert.equal((await f.handlers.dataSync(request(endpoint), true)).status, 400);
+  assert.equal((await f.handlers.dataSync(request(endpoint + '?eventId=26&origin=https://foreign.example'), true)).status, 400);
+  assert.equal((await f.handlers.dataSync(request(endpoint + '?eventId=26'), true)).status, 401);
+  const signedIn = await login(f);
+  const authorized = request(endpoint + '?eventId=26', { headers: { cookie: signedIn.cookie } });
+  const before = f.calls.length;
+  const response = await f.handlers.dataSync(authorized, true);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('location'), null);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  assert.deepEqual(await response.json(), {
+    src: 'https://workspace.example.test/integrations/crm-event?crmClientId=crm-local&crmEventId=26',
+    origin: 'https://workspace.example.test',
+  });
+  assert.deepEqual(f.calls.slice(before).map(call => call.url), [config.apiBaseUrl + '/api/auth/me', config.apiBaseUrl + '/api/events/26']);
+  const denied = fixture({ event: () => body({}, 403) });
+  const other = await login(denied);
+  assert.equal((await denied.handlers.dataSync(request(endpoint + '?eventId=26', { headers: { cookie: other.cookie } }), true)).status, 403);
+});
+
 test('data-sync sends missing/expired native sessions to portal sign-in with exact public context only', async () => {
   const f = fixture();
   const target = config.portalUrl + '/login?returnTo=' + encodeURIComponent('/integrations?crmClientId=crm-local&crmEventId=7');

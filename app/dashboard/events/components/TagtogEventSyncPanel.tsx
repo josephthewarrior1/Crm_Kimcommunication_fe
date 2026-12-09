@@ -45,6 +45,6 @@ export function TagtogEventSyncPanel({ eventId, canManage }: { eventId: number; 
           <div className="rounded-lg bg-slate-50 p-3"><dt className="text-slate-500">Event CRM ini</dt><dd className="mt-1 font-semibold text-slate-800">CRM #{context.eventId}</dd></div>
         </dl>
         <p className="mt-3 text-xs text-slate-500">Data terhubung diperbarui: <strong className="font-medium text-slate-600">{changedAt}</strong>. Waktu ini menunjukkan perubahan terakhir pada hubungan data.</p>
-      </> : <p className="mt-3 text-xs leading-5 text-slate-600">Event ini belum terhubung ke proyek PMS dan event EMS melalui TAGTOG. {canManage ? 'Pilih Sync melalui TAGTOG, lalu pilih proyek PMS dan tinjau tujuan event sebelum menyimpan.' : 'Minta admin kantor menghubungkan proyek dan event yang sesuai.'}</p>}
+      </> : <p className="mt-3 text-xs leading-5 text-slate-600">Event ini belum terhubung ke proyek PMS dan event EMS. {canManage ? 'Pilih Preview & Sync EMS untuk memeriksa sumber peserta yang tersedia.' : 'Minta admin kantor menghubungkan proyek dan event yang sesuai.'}</p>}
   </section>;
 }

@@ -31,7 +31,7 @@ export function EmsMappingField({ source, onSourceChange, eventId, onEventIdChan
   const loading = !current || list.status === 'loading';
   if (tagtogSsoEnabled) return <fieldset className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
     <legend className="px-1 text-sm font-semibold text-slate-700">Hubungan PMS dan EMS</legend>
-    <p className="text-xs leading-5 text-slate-600">Simpan event, lalu pilih <strong>Sync melalui TAGTOG</strong> pada detail event untuk meninjau proyek, jadwal, dan peserta kantor Anda.</p>
+    <p className="text-xs leading-5 text-slate-600">Simpan event, lalu pilih <strong>Preview &amp; Sync EMS</strong> pada detail event untuk memilih event EMS dan meninjau pesertanya.</p>
     {eventId > 0 && <p className="text-xs text-slate-500">Referensi EMS tersimpan: #{eventId}. Hubungan yang sudah ada tetap dipertahankan.</p>}
   </fieldset>;
   return <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3">

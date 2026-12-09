@@ -134,22 +134,26 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
   }
 
   return {
-    async dataSync(request: Request): Promise<Response> {
+    async dataSync(request: Request, embedded = false): Promise<Response> {
       if (!config.enabled) return json(404, { error: 'DATA_SYNC_UNAVAILABLE', message: 'Penghubung data tersedia melalui TAGTOG.' });
       if (!available(request)) return errorJson(503, 'SSO_UNAVAILABLE');
       const params = new URL(request.url).searchParams;
       const eventId = params.get('eventId');
       if (request.method !== 'GET' || Array.from(params.keys()).some(key => key !== 'eventId')
-        || params.getAll('eventId').length > 1 || eventId !== null
+        || (embedded && eventId === null) || params.getAll('eventId').length > 1 || eventId !== null
           && (!/^[1-9]\d*$/.test(eventId) || !Number.isSafeInteger(Number(eventId)))) {
         return json(400, { error: 'INVALID_SYNC_TARGET', message: 'Pilih event CRM yang valid untuk membuka penghubung data.' });
       }
-      const destination = new URL('/integrations', portal!);
+      const destination = new URL(embedded ? '/integrations/crm-event' : '/integrations', portal!);
       destination.searchParams.set('crmClientId', config.clientId);
       if (eventId !== null) destination.searchParams.set('crmEventId', eventId);
       // Navigation carries only public context. Portal authentication and its normal
       // preview/CSRF flow remain authoritative; this route never imports data.
       const navigate = (signIn = false, clear = false) => {
+        if (embedded) {
+          if (signIn) return json(401, { error: 'SESSION_ENDED', message: 'Sesi CRM berakhir. Masuk kembali untuk menarik peserta EMS.' }, clear);
+          return json(200, { src: destination.href, origin: destination.origin });
+        }
         const target = signIn ? new URL('/login', portal!) : destination;
         if (signIn) target.searchParams.set('returnTo', destination.pathname + destination.search);
         const headers = new Headers({ ...PRIVATE, Location: target.href });
@@ -340,6 +344,7 @@ function nextRequest(request: Request) {
 }
 export function openTagtogWorkspace(request: Request) { return currentHandlers().workspace(nextRequest(request)); }
 export function openTagtogDataSync(request: Request) { return currentHandlers().dataSync(nextRequest(request)); }
+export function getTagtogEventSyncEmbed(request: Request) { return currentHandlers().dataSync(nextRequest(request), true); }
 export function startTagtogSso(request: Request) { return currentHandlers().start(nextRequest(request)); }
 export function callbackTagtogSso(request: Request) { return currentHandlers().callback(nextRequest(request)); }
 export function getTagtogSession(request: Request) { return currentHandlers().session(nextRequest(request)); }
