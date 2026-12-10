@@ -11,7 +11,11 @@ const localScopes = [
 ];
 const batchSize = 8;
 const livePortal = 'https://portal.tagtog.id';
-const liveScope = { frontend: 'https://crm-staging.tagtog.id', crm: 'http://127.0.0.1:18057', directory: 'http://127.0.0.1:19740' };
+const liveScopes = ['https://crm.tagtog.id', 'https://crm-staging.tagtog.id'].map(frontend => ({
+  frontend,
+  crm: 'http://127.0.0.1:18057',
+  directory: 'http://127.0.0.1:19740',
+}));
 const maxProfiles = 24;
 
 function json(profiles: Partial<Record<string, TagtogCompanyProfile>>, status = 200) {
@@ -48,7 +52,7 @@ export async function GET(incoming: Request) {
     process.env.TAGTOG_PORTAL_URL === livePortal && companyId === '1';
   const local = process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_TAGTOG_DIRECTORY_LOCAL === '1' &&
     process.env.TAGTOG_PORTAL_URL === localPortal;
-  const scope = (live ? [liveScope] : local ? localScopes : []).find(scope => callback === scope.frontend + '/api/tagtog/callback'
+  const scope = (live ? liveScopes : local ? localScopes : []).find(scope => callback === scope.frontend + '/api/tagtog/callback'
     && process.env.API_BASE_URL === scope.crm && process.env.TAGTOG_DIRECTORY_ORIGIN === scope.directory);
   if (process.env.NEXT_PUBLIC_TAGTOG_SSO_ENABLED !== 'true' ||
       !scope || !callback || !companyId || !/^[1-9]\d*$/.test(companyId) || process.env.TAGTOG_COMPANY_ID !== companyId) {

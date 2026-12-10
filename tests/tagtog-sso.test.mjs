@@ -94,6 +94,7 @@ test('only the explicitly enabled CRM pane can be framed by its exact TAGTOG par
   const configurations = [
     ['http://127.0.0.1:19720', 'http://127.0.0.1:19743/api/tagtog/callback'],
     ['https://portal.tagtog.id', 'https://crm-staging.tagtog.id/api/tagtog/callback'],
+    ['https://portal.tagtog.id', 'https://crm.tagtog.id/api/tagtog/callback'],
   ];
 
   for (const [portalOrigin, callback] of configurations) {
@@ -113,19 +114,82 @@ test('only the explicitly enabled CRM pane can be framed by its exact TAGTOG par
   const keys = ['CRM_TAGTOG_SETTINGS_EMBED_ORIGIN', 'TAGTOG_PORTAL_URL', 'CRM_TAGTOG_CALLBACK_URL', 'NEXT_PUBLIC_TAGTOG_SSO_ENABLED'];
   const original = keys.map(key => [key, process.env[key]]);
   try {
-    const [portalOrigin, callback] = configurations[0];
-    Object.assign(process.env, {
-      CRM_TAGTOG_SETTINGS_EMBED_ORIGIN: portalOrigin, TAGTOG_PORTAL_URL: portalOrigin,
-      CRM_TAGTOG_CALLBACK_URL: callback, NEXT_PUBLIC_TAGTOG_SSO_ENABLED: 'true',
-    });
-    assert.deepEqual(await nextConfig.headers(), [{
-      source: '/tagtog/settings', headers: [
-        { key: 'Content-Security-Policy', value: 'frame-ancestors ' + portalOrigin },
-        { key: 'Cache-Control', value: 'private, no-store' },
-      ],
-    }]);
+    for (const [portalOrigin, callback] of configurations) {
+      Object.assign(process.env, {
+        CRM_TAGTOG_SETTINGS_EMBED_ORIGIN: portalOrigin, TAGTOG_PORTAL_URL: portalOrigin,
+        CRM_TAGTOG_CALLBACK_URL: callback, NEXT_PUBLIC_TAGTOG_SSO_ENABLED: 'true',
+      });
+      assert.deepEqual(await nextConfig.headers(), [{
+        source: '/tagtog/settings', headers: [
+          { key: 'Content-Security-Policy', value: 'frame-ancestors ' + portalOrigin },
+          { key: 'Cache-Control', value: 'private, no-store' },
+        ],
+      }]);
+    }
     delete process.env.CRM_TAGTOG_SETTINGS_EMBED_ORIGIN;
     assert.equal((await nextConfig.headers())[0].headers[0].value, "frame-ancestors 'none'");
+  } finally {
+    for (const [key, value] of original) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test('company directory recognizes the exact production and staging CRM origins', async () => {
+  const routePath = new URL('../app/api/tagtog/directory-companies/route.ts', import.meta.url);
+  const routeSource = ts.transpileModule(readFileSync(routePath, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const route = { exports: {} };
+  let sessionRequests = 0;
+  const dependencies = {
+    '@/lib/directoryCompany': {},
+    '@/lib/server/tagtogSso': {
+      normalizeTagtogNextRequest,
+      getTagtogSession: async () => {
+        sessionRequests++;
+        return body({}, 401);
+      },
+      proxyCrmRequest: () => assert.fail('An unauthenticated request reached CRM'),
+    },
+  };
+  new Function('require', 'module', 'exports', routeSource)(name => {
+    assert.ok(Object.hasOwn(dependencies, name));
+    return dependencies[name];
+  }, route, route.exports);
+
+  const directoryEnv = {
+    NODE_ENV: 'production',
+    TAGTOG_DIRECTORY_LIVE: '1',
+    TAGTOG_DIRECTORY_COMPANY_ID: '1',
+    TAGTOG_COMPANY_ID: '1',
+    TAGTOG_PORTAL_URL: 'https://portal.tagtog.id',
+    API_BASE_URL: 'http://127.0.0.1:18057',
+    TAGTOG_DIRECTORY_ORIGIN: 'http://127.0.0.1:19740',
+    TAGTOG_DIRECTORY_READ_KEY: 'a'.repeat(64),
+    NEXT_PUBLIC_TAGTOG_SSO_ENABLED: 'true',
+    CRM_TAGTOG_TRUSTED_PROXY_PORT: '18058',
+    CRM_TAGTOG_CALLBACK_URL: '',
+  };
+  const original = Object.keys(directoryEnv).map(key => [key, process.env[key]]);
+  const directoryRequest = (host, site = 'same-origin') => new Request('http://127.0.0.1:18058/api/tagtog/directory-companies', {
+    headers: { host, 'x-forwarded-host': host, 'x-forwarded-proto': 'https', 'sec-fetch-site': site, 'X-TAGTOG-Request': '1' },
+  });
+  try {
+    Object.assign(process.env, directoryEnv);
+    for (const host of ['crm.tagtog.id', 'crm-staging.tagtog.id']) {
+      process.env.CRM_TAGTOG_CALLBACK_URL = 'https://' + host + '/api/tagtog/callback';
+      assert.equal((await route.exports.GET(directoryRequest(host))).status, 401);
+      assert.equal((await route.exports.GET(directoryRequest(host, 'cross-site'))).status, 403);
+      assert.equal((await route.exports.GET(directoryRequest(host + '.outside.test'))).status, 404);
+    }
+    process.env.CRM_TAGTOG_CALLBACK_URL = 'https://crm.tagtog.id.outside.test/api/tagtog/callback';
+    assert.equal((await route.exports.GET(directoryRequest('crm.tagtog.id.outside.test'))).status, 404);
+    process.env.CRM_TAGTOG_CALLBACK_URL = 'https://crm.tagtog.id/api/tagtog/callback';
+    process.env.API_BASE_URL = 'http://127.0.0.1:18056';
+    assert.equal((await route.exports.GET(directoryRequest('crm.tagtog.id'))).status, 404);
+    assert.equal(sessionRequests, 2);
   } finally {
     for (const [key, value] of original) {
       if (value === undefined) delete process.env[key];
