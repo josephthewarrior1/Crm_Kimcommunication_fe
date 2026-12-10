@@ -1,7 +1,7 @@
 'use client';
 
 import { tagtogSsoEnabled } from '../../../lib/utils/tagtogAuth';
-import { crmEventIdFromQuery, openTagtogDataSync } from '../../../lib/utils/tagtogDataSync';
+import { crmDataSyncHref, crmEventIdFromQuery } from '../../../lib/utils/tagtogDataSync';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -16,7 +16,8 @@ import { ReminderTable } from './components/ReminderTable';
 import { ReminderDdayTable } from './components/ReminderDdayTable';
 import { CreateEventModal } from './components/CreateEventModal';
 import { EmsSyncDialog } from './components/EmsSyncDialog';
-import { TagtogEmsSyncDialog } from './components/TagtogEmsSyncDialog';
+import { EmsSyncReturnNotice } from './components/EmsSyncReturnNotice';
+import { TagtogSyncDialog } from './components/TagtogEmsSyncDialog';
 import { PmsSyncDialog } from './components/PmsSyncDialog';
 import type { SyncDestination } from './components/SyncDestinationField';
 import { EditEventModal } from './components/EditEventModal';
@@ -29,12 +30,13 @@ import { TakeoutModal } from '../database/components/TakeoutModal';
 import { EngagementModal } from './components/EngagementModal';
 import { EventStatistics } from './components/EventStatistics';
 import { TagtogEventSyncPanel } from './components/TagtogEventSyncPanel';
+import { OfficeEmsSourceButton } from './components/EmsMappingField';
 import { ManageEventPicsModal } from './components/ManageEventPicsModal';
 import { EventPicPanel } from './components/EventPicPanel';
 import { ParticipantToolbar } from './components/ParticipantToolbar';
 import { BatchActionsBar } from './components/BatchActionsBar';
 import { ManageUserColumnsModal } from '../users/components/ManageUserColumnsModal';
-import { extractPicFromNotes, setPreEventApprovalStatus, isEmsApprovalEvent } from './utils/notesHelper';
+import { extractPicFromNotes, getEventPackageBadge, setPreEventApprovalStatus, isEmsApprovalEvent } from './utils/notesHelper';
 import { getStatusBadgeStyle, getConfirmationStatusBadgeStyle } from './utils/statusHelper';
 import { checkDatabaseCompleteness } from '../database/utils/validationHelper';
 import { getEventColumnConfig } from './utils/columnConfigHelper';
@@ -437,11 +439,6 @@ export default function EventsPage() {
       return next.length === current.length ? current : next;
     });
   }, [table.data]);
-
-  const handleSyncPmsEvents = () => {
-    if (tagtogSsoEnabled) { openTagtogDataSync(); return; }
-    setIsPmsSyncOpen(true);
-  };
 
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1288,6 +1285,8 @@ export default function EventsPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200 text-slate-900">
+      {user?.syncNoticeScope && selectedEventId !== null && <EmsSyncReturnNotice
+        key={user.syncNoticeScope + ':' + selectedEventId} scope={user.syncNoticeScope} eventId={selectedEventId} />}
       {/* Page Header - Only show when NOT in event detail */}
       {!selectedEvent && (
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1296,9 +1295,12 @@ export default function EventsPage() {
             <p className="text-sm text-slate-500 mt-1">Track event attendance, confirmation color statuses, and client targets.</p>
           </div>
           {!isViewer && (
-            <div className="flex items-center gap-2.5 self-start sm:self-auto">
+            <div className="flex flex-wrap items-center gap-2.5 self-start sm:justify-end sm:self-auto">
+              {tagtogSsoEnabled && <a href={crmDataSyncHref()} className="px-2 py-2 text-sm font-medium text-slate-600 underline underline-offset-2 hover:text-blue-700">
+                Hubungkan PMS, EMS dan CRM
+              </a>}
               <button
-                onClick={handleSyncPmsEvents}
+                onClick={() => setIsPmsSyncOpen(true)}
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:bg-emerald-400 text-white text-sm font-medium rounded-lg shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed"
               >
                 <RefreshCw className="w-4 h-4" />
@@ -1361,7 +1363,7 @@ export default function EventsPage() {
                   other: 'bg-slate-400'
                 };
                 const accentColor = typeColorMap[evt.eventType || 'other'] || 'bg-slate-400';
-                const packageBadge = evt.addOn || (evt.notes && evt.notes.toLowerCase().includes('package:') ? evt.notes.split(/package:/i)[1]?.split('\n')[0]?.trim() : null);
+                const packageBadge = getEventPackageBadge(evt);
 
                 return (
                   <div
@@ -1579,7 +1581,8 @@ export default function EventsPage() {
             )}
           </div>
 
-          {tagtogSsoEnabled && <TagtogEventSyncPanel key={syncedEventRevision} eventId={selectedEvent.id} canManage={!isViewer} />}
+          {tagtogSsoEnabled && !isAdmin && <TagtogEventSyncPanel key={syncedEventRevision} eventId={selectedEvent.id}
+            onOpenPicker={isViewer ? undefined : () => setIsEmsSyncOpen(true)} />}
 
           <EventPicPanel
             users={eligiblePicUsers}
@@ -1654,12 +1657,15 @@ export default function EventsPage() {
                 Tujuan import &amp; sync: <strong>{selectedEvent.syncDestination === 'participant' ? 'Database Peserta' : selectedEvent.syncDestination === 'company' ? 'Database Perusahaan' : 'Belum ditentukan'}</strong>
               </span>
               {!isViewer && !selectedEvent.syncDestination && <button type="button" onClick={() => openEditEventModal(selectedEvent)} className="text-sm font-semibold text-blue-700 underline">Atur jenis event</button>}
-              {!isViewer && (tagtogSsoEnabled || Number(selectedEvent.emsEventId) > 0) && (
+              {tagtogSsoEnabled && isAdmin && <OfficeEmsSourceButton
+                eventId={selectedEvent.emsSource === 'TAGTOG' ? selectedEvent.emsEventId : null}
+                onEdit={() => openEditEventModal(selectedEvent)} />}
+              {(!tagtogSsoEnabled || (isAdmin && selectedEvent.emsSource === 'TAGTOG')) && !isViewer && Number(selectedEvent.emsEventId) > 0 && (
                 <button
                   type="button"
                   onClick={() => setIsEmsSyncOpen(true)}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-lg transition-all"
-                  title={tagtogSsoEnabled ? 'Pilih event EMS dan tinjau peserta sebelum sinkronisasi' : `Sinkronisasi data peserta dari ${selectedEvent.emsSource === 'V2' ? 'EMS Baru' : 'EMS Lama'}`}
+                  title="Periksa peserta dari event EMS sebelum mengonfirmasi sync"
                 >
                   <RefreshCw className="w-4 h-4" aria-hidden="true" />
                   {tagtogSsoEnabled ? 'Preview & Sync EMS' : `Preview & Sync ${selectedEvent.emsSource === 'V2' ? 'EMS Baru' : 'EMS Lama'}`}
@@ -1937,6 +1943,7 @@ export default function EventsPage() {
         targetParticipants={targetParticipants}
         setTargetParticipants={setTargetParticipants}
         emsSource={emsSource}
+        officeAdmin={isAdmin}
         setEmsSource={setEmsSource}
         syncDestination={syncDestination}
         setSyncDestination={setSyncDestination}
@@ -1946,8 +1953,9 @@ export default function EventsPage() {
         onSubmit={handleCreateEvent}
       />
 
-      {tagtogSsoEnabled && !isViewer && isEmsSyncOpen && selectedEvent && <TagtogEmsSyncDialog
+      {tagtogSsoEnabled && !isAdmin && !isViewer && isEmsSyncOpen && selectedEvent && <TagtogSyncDialog
         key={selectedEvent.id}
+        source="ems"
         eventId={selectedEvent.id}
         onClose={() => setIsEmsSyncOpen(false)}
         onSynced={() => {
@@ -1956,7 +1964,8 @@ export default function EventsPage() {
         }}
       />}
       <EmsSyncDialog
-        isOpen={isEmsSyncOpen && !tagtogSsoEnabled}
+        noticeScope={user?.syncNoticeScope}
+        isOpen={isEmsSyncOpen && (!tagtogSsoEnabled || (isAdmin && selectedEvent?.emsSource === 'TAGTOG'))}
         event={selectedEvent}
         onClose={() => setIsEmsSyncOpen(false)}
         onConfigureEvent={() => {
@@ -1966,6 +1975,16 @@ export default function EventsPage() {
         onSynced={async () => { if (selectedEvent) refreshParticipants(); }}
       />
 
+      {tagtogSsoEnabled && !isViewer && !eventIdParam && isPmsSyncOpen && <TagtogSyncDialog
+        key={session}
+        source="pms"
+        onClose={() => setIsPmsSyncOpen(false)}
+        onSynced={id => {
+          setIsPmsSyncOpen(false);
+          setEventListRevision(revision => revision + 1);
+          router.push('/dashboard/events?eventId=' + id);
+        }}
+      />}
       <PmsSyncDialog
         isOpen={isPmsSyncOpen && !tagtogSsoEnabled}
         onClose={() => setIsPmsSyncOpen(false)}
@@ -1996,6 +2015,7 @@ export default function EventsPage() {
         editTargetParticipants={editTargetParticipants}
         setEditTargetParticipants={setEditTargetParticipants}
         emsSource={editEmsSource}
+        officeAdmin={isAdmin}
         setEmsSource={setEditEmsSource}
         syncDestination={editSyncDestination}
         setSyncDestination={setEditSyncDestination}

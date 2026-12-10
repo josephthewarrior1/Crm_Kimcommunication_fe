@@ -23,6 +23,7 @@ interface EditEventModalProps {
   editTargetParticipants: number;
   setEditTargetParticipants: (v: number) => void;
   emsSource: EmsSource;
+  officeAdmin?: boolean;
   setEmsSource: (value: EmsSource) => void;
   syncDestination: SyncDestination;
   setSyncDestination: (value: SyncDestination) => void;
@@ -53,6 +54,7 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({
   editTargetParticipants,
   setEditTargetParticipants,
   emsSource,
+  officeAdmin,
   setEmsSource,
   syncDestination,
   setSyncDestination,
@@ -102,7 +104,7 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({
           )}
 
           {setEditEmsEventId && (
-            <EmsMappingField source={emsSource} onSourceChange={setEmsSource} eventId={editEmsEventId} onEventIdChange={setEditEmsEventId} />
+            <EmsMappingField officeAdmin={officeAdmin} source={emsSource} onSourceChange={setEmsSource} eventId={editEmsEventId} onEventIdChange={setEditEmsEventId} />
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>div]:min-w-0">

@@ -1,5 +1,18 @@
 import type { Event, EventParticipant } from '../../../../lib/types';
 
+export function getEventPackageBadge(event: Pick<Event, 'addOn' | 'notes'>): string | null {
+  const addOn = event.addOn?.trim();
+  if (addOn) return addOn === '-' ? null : addOn;
+
+  // Older imports append whole Package entries alongside ordinary CRM notes.
+  const entries = (event.notes ?? '').split(/ \| |\r?\n/);
+  for (const entry of entries.reverse()) {
+    const match = /^package:\s*(.+)$/i.exec(entry.trim());
+    if (match) return match[1] === '-' ? null : match[1];
+  }
+  return null;
+}
+
 export const isEmsApprovalEvent = (event: Pick<Event, 'emsEventId'> | null | undefined): boolean =>
   Number(event?.emsEventId) > 0;
 

@@ -57,6 +57,22 @@ async function login(f) {
   return { cookie, response, session: await sessionResponse.json() };
 }
 
+test('return notices follow the authenticated office and native user across logins', async () => {
+  const scope = async (companyId, id) => {
+    const f = fixture({
+      exchange: () => body({ token, companyId, expiresAt: '2026-10-21T05:55:00Z' }),
+      me: () => body({ ...user, id }),
+    });
+    return (await login(f)).session.user.syncNoticeScope;
+  };
+  const original = await scope(2, 23);
+  assert.match(original, /^[a-f0-9]{64}$/);
+  assert.equal(await scope(2, 23), original);
+  assert.notEqual(await scope(3, 23), original);
+  assert.notEqual(await scope(2, 24), original);
+  assert.equal(await scope(undefined, 23), undefined);
+});
+
 test('disabled or unsafe configuration fails without an upstream request', async () => {
   for (const changed of [{ enabled: false }, { portalUrl: 'http://example.test' }, { callbackUrl: origin + '/wrong' }, { apiBaseUrl: 'http://127.0.0.1:8186/path' }]) {
     const f = fixture({ config: changed });
@@ -570,13 +586,13 @@ test('data-sync rejects invalid IDs, duplicate/context substitution and foreign 
 test('CRM event dialog resolves the configured, scoped frame only after authentication and event access', async () => {
   const f = fixture({ config: { portalUrl: 'https://workspace.example.test' } });
   const endpoint = '/api/tagtog/data-sync/embed';
-  assert.equal((await f.handlers.dataSync(request(endpoint), true)).status, 400);
-  assert.equal((await f.handlers.dataSync(request(endpoint + '?eventId=26&origin=https://foreign.example'), true)).status, 400);
-  assert.equal((await f.handlers.dataSync(request(endpoint + '?eventId=26'), true)).status, 401);
+  assert.equal((await f.handlers.dataSync(request(endpoint), 'event')).status, 400);
+  assert.equal((await f.handlers.dataSync(request(endpoint + '?eventId=26&origin=https://foreign.example'), 'event')).status, 400);
+  assert.equal((await f.handlers.dataSync(request(endpoint + '?eventId=26'), 'event')).status, 401);
   const signedIn = await login(f);
   const authorized = request(endpoint + '?eventId=26', { headers: { cookie: signedIn.cookie } });
   const before = f.calls.length;
-  const response = await f.handlers.dataSync(authorized, true);
+  const response = await f.handlers.dataSync(authorized, 'event');
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('location'), null);
   assert.match(response.headers.get('cache-control'), /no-store/);
@@ -587,7 +603,27 @@ test('CRM event dialog resolves the configured, scoped frame only after authenti
   assert.deepEqual(f.calls.slice(before).map(call => call.url), [config.apiBaseUrl + '/api/auth/me', config.apiBaseUrl + '/api/events/26']);
   const denied = fixture({ event: () => body({}, 403) });
   const other = await login(denied);
-  assert.equal((await denied.handlers.dataSync(request(endpoint + '?eventId=26', { headers: { cookie: other.cookie } }), true)).status, 403);
+  assert.equal((await denied.handlers.dataSync(request(endpoint + '?eventId=26', { headers: { cookie: other.cookie } }), 'event')).status, 403);
+});
+
+test('PMS import embeds only the configured CRM instance and requires a live native manager session', async () => {
+  let roles = ['MANAGER'];
+  const f = fixture({ me: () => body({ ...user, roles }) });
+  const path = '/api/tagtog/project-import/embed';
+  const resolveFrame = (query = '', cookie = '') => f.handlers.dataSync(request(path + query, { headers: { cookie } }), 'project');
+  for (const query of ['?crmClientId=other', '?eventId=26', '?companyId=2', '?returnTo=/integrations']) {
+    assert.equal((await resolveFrame(query)).status, 400);
+  }
+  assert.equal((await resolveFrame()).status, 401);
+  assert.equal(f.calls.length, 0);
+  const signedIn = await login(f), before = f.calls.length;
+  const frame = await resolveFrame('', signedIn.cookie);
+  assert.equal(frame.status, 200);
+  assert.equal(frame.headers.get('location'), null);
+  assert.deepEqual(await frame.json(), { origin: config.portalUrl, src: config.portalUrl + '/integrasi/crm/proyek-pms?crmClientId=crm-local' });
+  assert.deepEqual(f.calls.slice(before).map(call => call.url), [config.apiBaseUrl + '/api/auth/me']);
+  roles = ['USER'];
+  assert.equal((await resolveFrame('', signedIn.cookie)).status, 403);
 });
 
 test('data-sync sends missing/expired native sessions to portal sign-in with exact public context only', async () => {

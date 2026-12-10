@@ -22,6 +22,7 @@ interface CreateEventModalProps {
   targetParticipants: number;
   setTargetParticipants: (v: number) => void;
   emsSource: EmsSource;
+  officeAdmin?: boolean;
   setEmsSource: (value: EmsSource) => void;
   syncDestination: SyncDestination;
   setSyncDestination: (value: SyncDestination) => void;
@@ -49,6 +50,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   targetParticipants,
   setTargetParticipants,
   emsSource,
+  officeAdmin,
   setEmsSource,
   syncDestination,
   setSyncDestination,
@@ -91,7 +93,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           <SyncDestinationField value={syncDestination} onChange={setSyncDestination} disabled={submittingEvent} />
 
           {setEmsEventId && (
-            <EmsMappingField source={emsSource} onSourceChange={setEmsSource} eventId={emsEventId} onEventIdChange={setEmsEventId} />
+            <EmsMappingField officeAdmin={officeAdmin} source={emsSource} onSourceChange={setEmsSource} eventId={emsEventId} onEventIdChange={setEmsEventId} />
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 [&>div]:min-w-0">

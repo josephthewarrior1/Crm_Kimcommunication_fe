@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import type { Event, EmsSyncPreview } from '../../../../lib/types';
 import { crmService } from '../../../../lib/services/crmService';
+import type { ApiFailure } from '../../../../lib/services/apiService';
+import { emsSyncDenial, emsNoticeText, rememberEmsRefusal } from '../../../../lib/utils/emsSyncNotice';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '../../../../components/ui/dialog';
 import { toast } from 'sonner';
 import { SYNC_APPROVAL_HELP } from '../utils/notesHelper';
@@ -30,16 +32,17 @@ const rowMatches = (row: PreviewRow, query: string) => [row.name, row.email, row
 interface Props {
   isOpen: boolean;
   event: Event | null;
+  noticeScope?: string;
   onClose: () => void;
   onConfigureEvent?: () => void;
   onSynced: () => Promise<void>;
 }
 
 export function EmsSyncDialog(props: Props) {
-  return props.isOpen && props.event ? <SyncContent key={`${props.event.id}:${props.event.syncDestination || ''}`} {...props} event={props.event} /> : null;
+  return props.isOpen && props.event ? <SyncContent key={`${props.event.id}:${props.event.emsSource}:${props.event.emsEventId}:${props.event.syncDestination || ''}`} {...props} event={props.event} /> : null;
 }
 
-function SyncContent({ event, onClose, onConfigureEvent, onSynced }: Props & { event: Event }) {
+function SyncContent({ event, noticeScope, onClose, onConfigureEvent, onSynced }: Props & { event: Event }) {
   const destination = event.syncDestination === 'company' || event.syncDestination === 'participant' ? event.syncDestination : '';
   const [preview, setPreview] = useState<EmsSyncPreview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -49,32 +52,59 @@ function SyncContent({ event, onClose, onConfigureEvent, onSynced }: Props & { e
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
-  const loadPreview = async () => {
-    if (!destination || loading || syncing) return;
+  const pending = useRef<AbortController | null>(null);
+  const loadPreview = useCallback(async () => {
+    if (!destination || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true); setError(''); setPreview(null);
     try {
-      const result = await crmService.previewEmsParticipants(event.id);
+      const result = event.emsSource === 'TAGTOG'
+        ? await crmService.previewOfficeEmsParticipants(event.id, controller.signal) : await crmService.previewEmsParticipants(event.id);
+      if (controller.signal.aborted) return;
       if (result.destination !== destination) throw new Error('Tujuan event berubah. Periksa pengaturan, lalu muat preview ulang.');
       setPreview(result);
       setFilter(result.rejectedCount > 0 ? 'REJECTED' : 'ALL');
       setSearch(''); setPage(1);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Gagal memuat preview EMS.');
-    } finally { setLoading(false); }
-  };
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Gagal memuat preview EMS.');
+    } finally {
+      if (pending.current === controller) { pending.current = null; setLoading(false); }
+    }
+  }, [event.id, event.emsSource, destination]);
+
+  useEffect(() => {
+    const timer = event.emsSource === 'TAGTOG' ? window.setTimeout(() => void loadPreview(), 0) : undefined;
+    return () => {
+      window.clearTimeout(timer);
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [event.emsSource, loadPreview]);
 
   const sync = async () => {
     if (!preview || syncing || loading || preview.destination !== destination) return;
     setSyncing(true); setError('');
     try {
-      const result = await crmService.syncEmsParticipants(event.id, { previewToken: preview.previewToken });
+      const result = event.emsSource === 'TAGTOG'
+        ? await crmService.syncOfficeEmsParticipants(event.id, preview.previewToken, failure => {
+          if (noticeScope && failure.status === 401 && failure.code === 'SESSION_ENDED') {
+            try { rememberEmsRefusal(sessionStorage, noticeScope, event.id, 'session'); } catch { /* Storage may be unavailable. */ }
+          }
+        })
+        : await crmService.syncEmsParticipants(event.id, { previewToken: preview.previewToken });
       toast.success(`${result.count} registrasi disinkronkan ke ${label(preview.destination)}.${result.rejectedCount ? ` ${result.rejectedCount} registrasi tidak disync. Buka Preview Sync lagi untuk melihat keterangannya.` : ''}`);
       setPreview(null);
       try { await onSynced(); } catch { toast.warning('Sync selesai, tetapi tampilan belum diperbarui. Muat ulang daftar sebelum sync lagi.'); }
       onClose();
     } catch (failure) {
       setPreview(null);
-      setError(failure instanceof Error ? failure.message : 'Sync gagal. Muat preview ulang sebelum mencoba lagi.');
+      const result = failure as Partial<ApiFailure> | null;
+      const reason = event.emsSource === 'TAGTOG' ? emsSyncDenial(result) : null;
+      if (reason) setError(emsNoticeText[reason]);
+      else if (result?.status === 401) setError(emsNoticeText.session);
+      else if (!result?.status || result.status >= 500 || result.status === 403) setError(emsNoticeText.unknown);
+      else setError(failure instanceof Error ? failure.message : emsNoticeText.unknown);
     } finally { setSyncing(false); }
   };
 

@@ -1,4 +1,4 @@
-import { ApiService, getAuthHeaders } from './apiService';
+import { ApiService, getAuthHeaders, type ApiFailure } from './apiService';
 import { tagtogSsoEnabled, notifyCrmSessionEnded } from '../utils/tagtogAuth';
 import { positiveCrmEventId, readCrmTagtogEventContext, requireStandaloneSync, type CrmTagtogEventContext } from '../utils/tagtogDataSync';
 import {
@@ -836,6 +836,18 @@ export class CrmService extends ApiService {
     if (id === null) throw new Error('Pilih event CRM yang valid.');
     const value = await this.get<unknown>(`/api/integrations/tagtog/events/${id}/context`, { signal });
     return readCrmTagtogEventContext(value, id);
+  }
+
+  async getOfficeEmsEvents(signal?: AbortSignal): Promise<{ id: number; name: string }[]> {
+    return this.get('/api/events/office-ems', { signal });
+  }
+
+  async previewOfficeEmsParticipants(eventId: number, signal?: AbortSignal): Promise<EmsSyncPreview> {
+    return this.post('/api/events/' + eventId + '/sync-ems/preview', {}, { signal });
+  }
+
+  async syncOfficeEmsParticipants(eventId: number, previewToken: string, onRejected?: (failure: ApiFailure) => void): Promise<EmsSyncResult> {
+    return this.post('/api/events/' + eventId + '/sync-ems', { previewToken }, undefined, onRejected);
   }
 
   // ponytail: trigger EMS participant sync for a CRM event

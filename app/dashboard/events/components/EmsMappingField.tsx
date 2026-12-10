@@ -7,7 +7,29 @@ import type { EmsSource } from '../../../../lib/types';
 import { EmsEventSelector } from './EmsEventSelector';
 import { tagtogSsoEnabled } from '../../../../lib/utils/tagtogAuth';
 
-export function EmsMappingField({ source, onSourceChange, eventId, onEventIdChange }: {
+export function OfficeEmsSourceButton({ eventId, onEdit }: { eventId?: number | null; onEdit: () => void }) {
+  const [label, setLabel] = useState<{ id: number; name: string } | null>(null);
+  useEffect(() => {
+    if (!eventId) return;
+    const controller = new AbortController();
+    crmService.getOfficeEmsEvents(controller.signal).then(events => {
+      if (!controller.signal.aborted) setLabel({ id: eventId, name: events.find(e => e.id === eventId)?.name || 'Event sumber sudah tidak tersedia' });
+    }).catch(() => {
+      if (!controller.signal.aborted) setLabel({ id: eventId, name: 'Nama sumber belum tersedia' });
+    });
+    return () => controller.abort();
+  }, [eventId]);
+  return <div className="flex flex-wrap items-center gap-2">
+    {!!eventId && <span className="text-sm text-slate-700">Sumber EMS · <strong>{label?.id === eventId ? label.name : 'Memuat nama…'}</strong></span>}
+    <button type="button" onClick={onEdit}
+      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+      {eventId ? 'Ubah sumber EMS' : 'Pilih event EMS'}
+    </button>
+  </div>;
+}
+
+export function EmsMappingField({ source, onSourceChange, eventId, onEventIdChange, officeAdmin = false }: {
+  officeAdmin?: boolean;
   source: EmsSource; onSourceChange: (value: EmsSource) => void;
   eventId: number; onEventIdChange: (value: number) => void;
 }) {
@@ -15,24 +37,39 @@ export function EmsMappingField({ source, onSourceChange, eventId, onEventIdChan
   const [revision, setRevision] = useState(0);
   const [list, setList] = useState<{ source: EmsSource; items: { id: number; name: string }[]; status: 'loading' | 'ready' | 'error'; error: string }>({ source, items: [], status: 'loading', error: '' });
   useEffect(() => {
-    if (tagtogSsoEnabled) return;
+    if (tagtogSsoEnabled && !officeAdmin) return;
     let active = true;
     setList({ source, items: [], status: 'loading', error: '' });
-    crmService.getEmsEvents(source).then(items => {
+    const request = tagtogSsoEnabled ? crmService.getOfficeEmsEvents() : crmService.getEmsEvents(source);
+    request.then(items => {
       if (active) setList({ source, items, status: 'ready', error: '' });
     }).catch(error => {
       const message = error instanceof Error && error.message !== 'Failed to fetch' ? error.message : 'Backend CRM belum dapat dihubungi. Daftar event akan dimuat setelah backend terhubung.';
       if (active) setList({ source, items: [], status: 'error', error: message });
     });
     return () => { active = false; };
-  }, [source, revision]);
+  }, [source, revision, officeAdmin]);
   const current = list.source === source;
   const ready = current && list.status === 'ready';
   const loading = !current || list.status === 'loading';
+  if (tagtogSsoEnabled && officeAdmin) return <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
+    <legend className="px-1 text-sm font-semibold text-slate-700">Hubungkan ke EMS</legend>
+    <label htmlFor={sourceId} className="block text-xs font-medium text-slate-600">Event EMS kantor ini</label>
+    <select id={sourceId} disabled={!ready} value={source === 'TAGTOG' && eventId ? eventId : ''}
+      onChange={event => { onEventIdChange(Number(event.target.value)); onSourceChange('TAGTOG'); }}
+      className="w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900">
+      <option value="">{loading ? 'Memuat event…' : 'Pilih event EMS (opsional)'}</option>
+      {source === 'TAGTOG' && eventId > 0 && !list.items.some(item => item.id === eventId) &&
+        <option value={eventId}>Sumber tersimpan · #{eventId}</option>}
+      {ready && list.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    </select>
+    {ready && !list.items.length && <p role="status" className="text-xs text-slate-600">Belum ada event EMS untuk kantor ini.</p>}
+    {current && list.status === 'error' && <p role="alert" className="text-xs text-amber-800">{list.error} <button type="button"
+      className="underline" onClick={() => setRevision(value => value + 1)}>Coba lagi</button></p>}
+  </fieldset>;
   if (tagtogSsoEnabled) return <fieldset className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-    <legend className="px-1 text-sm font-semibold text-slate-700">Hubungan PMS dan EMS</legend>
-    <p className="text-xs leading-5 text-slate-600">Simpan event, lalu pilih <strong>Preview &amp; Sync EMS</strong> pada detail event untuk memilih event EMS dan meninjau pesertanya.</p>
-    {eventId > 0 && <p className="text-xs text-slate-500">Referensi EMS tersimpan: #{eventId}. Hubungan yang sudah ada tetap dipertahankan.</p>}
+    <legend className="px-1 text-sm font-semibold text-slate-700">Peserta dari EMS</legend>
+    <p className="text-xs leading-5 text-slate-600">Setelah event disimpan, buka detailnya dan pilih <strong>Tarik peserta dari EMS</strong> untuk melihat sumber dan peserta.</p>
   </fieldset>;
   return <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3">
     <legend className="px-1 text-sm font-semibold text-slate-700">Hubungkan ke EMS</legend>

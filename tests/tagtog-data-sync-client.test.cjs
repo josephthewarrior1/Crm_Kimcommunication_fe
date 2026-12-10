@@ -19,6 +19,51 @@ function load(file, imports, globals = {}) {
 function helper(enabled = true, globals = {}) {
   return load('lib/utils/tagtogDataSync.ts', { './tagtogAuth': { tagtogSsoEnabled: enabled } }, globals);
 }
+
+test('EMS return notice only restores to its originator, event and tab within its lifetime', () => {
+  const api = load('lib/utils/emsSyncNotice.ts', {});
+  const data = new Map(), storage = { getItem: k => data.get(k), setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) };
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  api.rememberEmsRefusal(storage, a, 34, 'session', 100);
+  assert.equal(api.readEmsRefusal(storage, a, 34, 101).reason, 'session');
+  assert.equal(api.readEmsRefusal(storage, b, 34, 101), null);
+  assert.equal(api.readEmsRefusal(storage, a, 35, 101), null);
+  assert.equal(api.readEmsRefusal(storage, a, 34, 600101), null);
+  assert.equal(data.size, 0);
+});
+
+test('a denied confirmation is recorded before SSO expiry is dispatched', async () => {
+  const calls = [];
+  const {ApiService} = load('lib/services/apiService.ts', {'../utils/tagtogAuth': {
+    crmApiBase: '/api/crm', crmAuthHeaders: () => ({}), notifyCrmSessionEnded: status => calls.push(status),
+  }}, {console: {error() {}}, fetch: async () => new Response(JSON.stringify({error:'SESSION_ENDED'}), {status:401})});
+  await assert.rejects(new ApiService().post('/api/events/34/sync-ems', {}, undefined, f => calls.push(f.code)));
+  assert.deepEqual(calls, ['SESSION_ENDED', 401]);
+});
+
+test('after SSO the UI only verifies EMS access and classifies a specific published refusal', async () => {
+  const api = load('lib/utils/emsSyncNotice.ts', {});
+  for (const [status, code, expected] of [[403, 'EMS_PACKAGE_REQUIRED', 'package'], [403, 'CRM_ADMIN_REQUIRED', 'role'],
+    [403, 'OTHER', 'session'], [401, 'SESSION_ENDED', 'session'], [200, null, 'session'], [503, null, 'session'], [0, null, 'session']]) {
+    const data = new Map(), storage = {getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
+    const scope = 'a'.repeat(64), eventId = 34, requests = [], states = [];
+    api.rememberEmsRefusal(storage, scope, eventId, 'session');
+    let effect;
+    const {EmsSyncReturnNotice} = load('app/dashboard/events/components/EmsSyncReturnNotice.tsx', {
+      react: {useState:() => [null, value=>states.push(value)], useRef:() => ({current:null}), useEffect:fn=>{effect=fn;}},
+      'react/jsx-runtime': {}, '../../../../lib/utils/emsSyncNotice':api,
+    }, {window:{sessionStorage:storage}, sessionStorage:storage, AbortController, fetch:async (url,init) => {
+      requests.push([url,init.method]);
+      if (!status) throw new Error('timeout');
+      return {status,json:async()=>({error:code})};
+    }});
+    EmsSyncReturnNotice({scope,eventId}); effect();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(requests,[['/api/crm/api/events/office-ems/access','GET']]);
+    assert.equal(states.at(-1),expected);
+    assert.equal(api.readEmsRefusal(storage,scope,eventId).reason,expected);
+  }
+});
 function service(enabled, eventContext) {
   const calls = [];
   class ApiService {
@@ -172,13 +217,13 @@ test('the CRM dialog refreshes participants only for a completion from its own E
   const state = [{ status: 'ready', frame: { origin, src: origin + '/integrations/crm-event' } }, 0, false];
   const jsx = (type, props) => ({ type, props });
   let receive, syncs = 0;
-  const { TagtogEmsSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
+  const { TagtogSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
     react: { useEffect: fn => effects.push(fn), useRef: () => ({ current: { contentWindow: frameWindow } }),
       useState: () => [state.shift(), value => updates.push(value)] },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/components/ui/dialog': { Dialog() {}, DialogContent() {}, DialogHeader() {}, DialogTitle() {} },
   }, { window: { addEventListener(type, fn) { assert.equal(type, 'message'); receive = fn; }, removeEventListener() {} } });
-  const view = TagtogEmsSyncDialog({ eventId: 26, onSynced: () => syncs++, onClose() { assert.fail('Keep the result visible'); } });
+  const view = TagtogSyncDialog({ source: 'ems', eventId: 26, onSynced: () => syncs++, onClose() { assert.fail('Keep the result visible'); } });
   assert.equal(view.props.open, true);
   effects[1]();
   const message = { origin, source: frameWindow, data: { type: 'tagtog.crm-event-sync.completed', crmEventId: 26 } };
@@ -192,4 +237,28 @@ test('the CRM dialog refreshes participants only for a completion from its own E
   receive(message);
   assert.deepEqual(updates, [true, false]);
   assert.equal(syncs, 1);
+});
+
+test('a PMS import opens a native event only on valid completion from the project picker', () => {
+  const origin = 'https://portal.example.test', frameWindow = {}, events = [], effects = [];
+  const state = [{ status: 'ready', frame: { origin, src: origin + '/integrasi/crm/proyek-pms' } }, 0, false, null];
+  const jsx = (type, props) => ({ type, props });
+  let receive;
+  const { TagtogSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
+    react: { useEffect: fn => effects.push(fn), useRef: () => ({ current: { contentWindow: frameWindow } }),
+      useState: () => [state.shift(), () => {}] },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/components/ui/dialog': { Dialog() {}, DialogContent() {}, DialogHeader() {}, DialogTitle() {} },
+  }, { window: { addEventListener(type, fn) { assert.equal(type, 'message'); receive = fn; }, removeEventListener() {} } });
+  TagtogSyncDialog({ source: 'pms', onSynced: id => events.push(id), onClose() {} });
+  effects[1]();
+  const message = { origin, source: frameWindow, data: { type: 'tagtog.crm-project-import.completed', crmEventId: 42 } };
+  receive({ ...message, source: {} });
+  receive({ ...message, origin: 'https://foreign.example' });
+  receive({ ...message, data: { type: 'tagtog.crm-event-sync.completed', crmEventId: 42 } });
+  for (const id of [undefined, 0, -2, '42', Number.MAX_SAFE_INTEGER + 1])
+    receive({ ...message, data: { ...message.data, crmEventId: id } });
+  assert.deepEqual(events, []);
+  receive(message);
+  assert.deepEqual(events, [42]);
 });

@@ -19,6 +19,7 @@ const API_BASE = crmApiBase;
  * @returns Headers object with authentication
  */
 export const getAuthHeaders = crmAuthHeaders;
+export type ApiFailure = { status: number; code?: string };
 
 /**
  * Base API service class with common functionality
@@ -68,7 +69,7 @@ export class ApiService {
    * @param options - Request options
    * @returns Promise with response data
    */
-  protected async post<T>(endpoint: string, data?: any, options?: RequestInit): Promise<T> {
+  protected async post<T>(endpoint: string, data?: any, options?: RequestInit, onRejected?: (failure: ApiFailure) => void): Promise<T> {
     try {
       const response = await fetch(`${this.baseUrl}${endpoint}`, {
         method: 'POST',
@@ -79,7 +80,7 @@ export class ApiService {
       });
 
       if (!response.ok) {
-        await this.handleErrorResponse(response);
+        await this.handleErrorResponse(response, onRejected);
       }
 
       if (response.status === 204) return undefined as T;
@@ -224,8 +225,8 @@ export class ApiService {
   /**
    * Handle error responses and format readable error messages.
    */
-  private async handleErrorResponse(response: Response): Promise<never> {
-    notifyCrmSessionEnded(response.status);
+  private async handleErrorResponse(response: Response, onRejected?: (failure: ApiFailure) => void): Promise<never> {
+    let code: string | undefined;
     let message = `HTTP ${response.status}: ${response.statusText}`;
 
     try {
@@ -235,6 +236,7 @@ export class ApiService {
           const errorData = JSON.parse(text);
           if (typeof errorData?.error === 'string' && errorData.error.trim()) {
             message = errorData.error;
+            code = errorData.error;
           } else if (typeof errorData?.message === 'string' && errorData.message.trim()) {
             message = errorData.message;
           } else if (typeof errorData?.message === 'object' && errorData.message !== null) {
@@ -256,8 +258,8 @@ export class ApiService {
       }
     }
 
-    const error = new Error(message) as Error & { status?: number };
-    error.status = response.status;
-    throw error;
+    const failure = { status: response.status, code };
+    try { onRejected?.(failure); } finally { notifyCrmSessionEnded(response.status); }
+    throw Object.assign(new Error(message), failure);
   }
 }

@@ -1,5 +1,6 @@
 export interface AppUser {
   id: number;
+  syncNoticeScope?: string;
   username: string;
   email: string;
   fullName?: string;
@@ -237,7 +238,7 @@ export interface DatabaseFilterOptionsResponse {
   positionLevels: string[];
 }
 
-export type EmsSource = 'LEGACY' | 'V2';
+export type EmsSource = 'LEGACY' | 'V2' | 'TAGTOG';
 
 export interface EmsSyncPreview {
   destination: 'company' | 'participant';
