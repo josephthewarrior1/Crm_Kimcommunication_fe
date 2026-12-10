@@ -440,6 +440,23 @@ test('proxy supplies its own bearer and never forwards browser cookies or author
   assert.equal(proxied.init.redirect, 'manual');
 });
 
+test('only EMS preview and confirmation writes get the longer upstream deadline', async t => {
+  const timeouts = t.mock.method(AbortSignal, 'timeout');
+  const f = fixture();
+  const { cookie, session } = await login(f);
+  const headers = { cookie, Origin: origin, 'X-CRM-CSRF': session.csrfToken };
+  for (const [pathname, method, length] of [
+    ['/api/events/7/sync-ems/preview', 'POST', 30_000],
+    ['/api/events/7/sync-ems', 'POST', 30_000],
+    ['/api/events/7/sync-ems', 'GET', 10_000],
+    ['/api/events/7', 'PUT', 10_000],
+  ]) {
+    const response = await f.handlers.proxy(request('/api/crm' + pathname, { method, headers }));
+    assert.equal(response.status, 200);
+    assert.equal(timeouts.mock.calls.at(-1).arguments[0], length);
+  }
+});
+
 test('proxy writes require exact Origin, unguessable CSRF and same-origin fetch metadata', async () => {
   const f = fixture(), signedIn = await login(f), initial = f.calls.length;
   for (const extra of [{}, { origin }, { origin: 'http://127.0.0.1:4180', 'x-crm-csrf': signedIn.session.csrfToken }, { origin, 'x-crm-csrf': 'é'.repeat(43) }, { origin, 'x-crm-csrf': signedIn.session.csrfToken, 'sec-fetch-site': 'cross-site' }]) {

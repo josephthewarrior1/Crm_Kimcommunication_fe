@@ -127,7 +127,14 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
       && (!request.headers.has('sec-fetch-site') || request.headers.get('sec-fetch-site') === 'same-origin');
   }
   async function upstream(endpoint: string, options: RequestInit = {}) {
-    return fetcher(backend!.origin + endpoint, { ...options, cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    const isEmsSync = options.method === 'POST' && /^\/api\/events\/[1-9]\d*\/sync-ems(?:\/preview)?$/.test(endpoint);
+    return fetcher(backend!.origin + endpoint, {
+      ...options,
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(isEmsSync ? 30_000 : 10_000),
+    });
   }
   async function revoke(token: string) {
     try { await upstream('/api/auth/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } }); } catch { /* Local sign-out must still complete. */ }
