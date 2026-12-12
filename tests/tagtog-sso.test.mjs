@@ -57,6 +57,18 @@ async function login(f) {
   return { cookie, response, session: await sessionResponse.json() };
 }
 
+test('an active human session survives day 179 and expires on day 180', async () => {
+  const maximumAge = 180 * 86400;
+  const f = fixture({exchange: () => body({token, expiresAt: new Date(Date.parse('2026-10-21T05:00:00Z') + maximumAge * 1000).toISOString(), ...user})});
+  const {cookie, response} = await login(f);
+  assert.match(response.headers.get('set-cookie'), /Max-Age=15552000/);
+  const status = async () => (await f.handlers.session(request('/api/tagtog/session', {headers:{cookie,'X-TAGTOG-Request':'1'}}))).status;
+  f.advance((maximumAge - 1) * 1000);
+  assert.equal(await status(), 200);
+  f.advance(1000);
+  assert.equal(await status(), 401);
+});
+
 test('return notices follow the authenticated office and native user across logins', async () => {
   const scope = async (companyId, id) => {
     const f = fixture({

@@ -272,7 +272,7 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
         if (!user || store.sessions.size >= 1000) { await revoke(data.token); return loginError(request, user ? 'unavailable' : 'access_denied'); }
         const old = active(request);
         if (old) { store.sessions.delete(old.id); await revoke(old.session.token); }
-        const sessionId = randomBytes(32).toString('base64url'), sessionExpires = Math.min(expires, now() + 12 * 3600000);
+        const sessionId = randomBytes(32).toString('base64url'), sessionExpires = Math.min(expires, now() + 180 * 24 * 3600000);
         const officeId = Number.isSafeInteger(data.companyId) && data.companyId > 0 ? data.companyId : undefined;
         store.sessions.set(sessionId, { token: data.token, csrf: randomBytes(32).toString('base64url'), expires: sessionExpires, officeId });
         const returnTo = safeTagtogReturnTo(transaction.returnTo, config.settingsEmbedEnabled);
