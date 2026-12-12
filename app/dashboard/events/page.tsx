@@ -30,6 +30,7 @@ import { TakeoutModal } from '../database/components/TakeoutModal';
 import { EngagementModal } from './components/EngagementModal';
 import { EventStatistics } from './components/EventStatistics';
 import { TagtogEventSyncPanel } from './components/TagtogEventSyncPanel';
+import { EventSyncHistory } from './components/EventSyncHistory';
 import { OfficeEmsSourceButton } from './components/EmsMappingField';
 import { ManageEventPicsModal } from './components/ManageEventPicsModal';
 import { EventPicPanel } from './components/EventPicPanel';
@@ -1585,6 +1586,10 @@ export default function EventsPage() {
           {tagtogSsoEnabled && !isAdmin && <TagtogEventSyncPanel key={syncedEventRevision} eventId={selectedEvent.id}
             onOpenPicker={isViewer ? undefined : () => setIsEmsSyncOpen(true)} />}
 
+          {tagtogSsoEnabled && session && !isViewer && <EventSyncHistory
+            key={session + ':' + user?.syncNoticeScope + ':' + selectedEvent.id} eventId={selectedEvent.id}
+            personal={!isAdmin} revision={syncedEventRevision} />}
+
           <EventPicPanel
             users={eligiblePicUsers}
             status={eligibleManagersLoad?.eventId === selectedEvent.id ? eligibleManagersLoad.status : 'loading'}
@@ -1973,7 +1978,10 @@ export default function EventsPage() {
           setIsEmsSyncOpen(false);
           if (selectedEvent) openEditEventModal(selectedEvent);
         }}
-        onSynced={async () => { if (selectedEvent) refreshParticipants(); }}
+        onSynced={async () => {
+          if (selectedEvent) refreshParticipants();
+          setSyncedEventRevision(revision => revision + 1);
+        }}
       />
 
       {tagtogSsoEnabled && !isViewer && !eventIdParam && isPmsSyncOpen && <TagtogSyncDialog

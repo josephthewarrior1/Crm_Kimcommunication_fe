@@ -1,4 +1,5 @@
 import { ApiService, getAuthHeaders, type ApiFailure } from './apiService';
+export type SyncHistoryEntry = { time: string; actor: string; source: 'PMS' | 'EMS'; failed: boolean; summary: string };
 import { tagtogSsoEnabled, notifyCrmSessionEnded } from '../utils/tagtogAuth';
 import { positiveCrmEventId, readCrmTagtogEventContext, requireStandaloneSync, type CrmTagtogEventContext } from '../utils/tagtogDataSync';
 import {
@@ -840,6 +841,12 @@ export class CrmService extends ApiService {
 
   async getOfficeEmsEvents(signal?: AbortSignal): Promise<{ id: number; name: string }[]> {
     return this.get('/api/events/office-ems', { signal });
+  }
+
+  async getSyncHistory(eventId: number, signal?: AbortSignal): Promise<SyncHistoryEntry[]> {
+    const id = positiveCrmEventId(eventId);
+    if (id === null) throw new Error('Pilih event CRM yang valid.');
+    return this.get('/api/events/' + id + '/sync-history', { signal });
   }
 
   async previewOfficeEmsParticipants(eventId: number, signal?: AbortSignal): Promise<EmsSyncPreview> {

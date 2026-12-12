@@ -135,6 +135,50 @@ test('native event context is a GET-only read pinned to the selected CRM event',
   assert.deepEqual(calls, [['GET', '/api/integrations/tagtog/events/18/context'], ['GET', '/api/integrations/tagtog/events/19/context']]);
 });
 
+test('history requests one selected CRM event without supplying a tenant or actor', async () => {
+  const { crmService, calls } = service(true);
+  await assert.rejects(() => crmService.getSyncHistory(-1), /event CRM yang valid/);
+  await crmService.getSyncHistory(18);
+  assert.deepEqual(calls, [['GET', '/api/events/18/sync-history']]);
+});
+
+test('history renders totals, actor, time, empty and permission states without exposing failure details', async () => {
+  let open = false, result = [], effects = [], states = [], slot;
+  const jsx = (type, props) => ({ type, props });
+  const { EventSyncHistory } = load('app/dashboard/events/components/EventSyncHistory.tsx', {
+    react: { useEffect: fn => effects.push(fn), useState: initial => {
+      if (typeof initial === 'boolean') return [open, value => { open = value; }];
+      const index = slot++;
+      return [states[index] ?? initial, value => { states[index] = value; }];
+    } },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '../../../../lib/services/crmService': { crmService: { async getSyncHistory() {
+      if (result.status) throw result;
+      return result;
+    } } },
+  }, { AbortController });
+  const panel = () => EventSyncHistory({ eventId: 18, personal: true, revision: 0 });
+  assert.match(JSON.stringify(panel()), /Riwayat sync.*saya/);
+  assert.equal(effects.length, 0);
+  panel().props.onToggle({ currentTarget: { open: true } });
+  const render = () => {
+    slot = 0; effects = [];
+    const view = panel().props.children[1];
+    return JSON.stringify(view.type(view.props));
+  };
+  const read = async value => {
+    result = value; states = []; render();
+    const cleanup = effects[0]();
+    await new Promise(resolve => setImmediate(resolve));
+    cleanup(); return render();
+  };
+  assert.match(await read([]), /Belum ada sync yang tercatat/);
+  const text = await read([{ time: '2026-12-01T00:12:00Z', actor: 'PIC QA', source: 'EMS', failed: false, summary: '1 dilewati' }]);
+  assert.match(text, /PIC QA/); assert.match(text, /WIB/); assert.match(text, /1 dilewati/);
+  const error = await read({ status: 403, message: 'private-detail' });
+  assert.match(error, /penugasan PIC/); assert.doesNotMatch(error, /private-detail|PIC QA/);
+});
+
 test('source panel rejects mismatched identities, namespaces, and ambiguous timestamps', () => {
   const { readCrmTagtogEventContext } = helper();
   for (const change of [{ companyId: 0 }, { eventId: 19 }, { pmsProjectId: -1 }, { emsEventId: 0 },

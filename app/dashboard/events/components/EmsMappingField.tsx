@@ -63,7 +63,7 @@ export function EmsMappingField({ source, onSourceChange, eventId, onEventIdChan
         <option value={eventId}>Sumber tersimpan · #{eventId}</option>}
       {ready && list.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </select>
-    {ready && !list.items.length && <p role="status" className="text-xs text-slate-600">Belum ada event EMS untuk kantor ini.</p>}
+    {ready && !list.items.length && <p role="status" className="text-xs text-slate-600">Belum ada event EMS yang bisa dipilih. Periksa apakah event sudah dibuat di EMS kantor ini, lalu buka kembali formulir.</p>}
     {current && list.status === 'error' && <p role="alert" className="text-xs text-amber-800">{list.error} <button type="button"
       className="underline" onClick={() => setRevision(value => value + 1)}>Coba lagi</button></p>}
   </fieldset>;

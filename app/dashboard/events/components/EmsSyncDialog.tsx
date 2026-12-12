@@ -194,7 +194,9 @@ function SyncContent({ event, noticeScope, onClose, onConfigureEvent, onSynced }
                   <EmsCompanyReviewNotice companyReviewRequired={row.companyReviewRequired} crmCompanyName={row.crmCompanyName} emsCompanyName={row.emsCompanyName} identityReviewMessage={row.identityReviewMessage} clientDeclineReviewRequired={row.clientDeclineReviewRequired} />
                 </td>
               </tr>)}
-              {!pageRows.length && <tr><td colSpan={6} className="p-10 text-center text-slate-500">Tidak ada registrasi yang sesuai filter. Coba kata kunci atau filter lain.</td></tr>}</tbody>
+              {!pageRows.length && <tr><td colSpan={6} className="p-10 text-center text-slate-500">{preview.totalRows === 0
+                ? 'Belum ada registrasi di event EMS ini. Periksa sumber di Edit Event atau pilih Muat ulang preview setelah peserta mendaftar.'
+                : 'Tidak ada registrasi yang sesuai filter. Coba kata kunci atau filter lain.'}</td></tr>}</tbody>
             </table>
           </div>
           {pageCount > 1 && <div className="flex shrink-0 items-center justify-end gap-3 text-xs text-slate-600"><button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className="ms-modal-secondary disabled:opacity-40">Prev</button><span>Halaman {currentPage} / {pageCount}</span><button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} className="ms-modal-secondary disabled:opacity-40">Next</button></div>}
