@@ -263,6 +263,7 @@ export default function EventsPage() {
   };
 
   const handleManagePicsSaved = async () => {
+    if (!isAdmin) return;
     const [freshUsers] = await Promise.all([
       crmService.getUsers().catch(() => usersList),
       selectedEvent ? loadEligibleManagers(selectedEvent.id) : Promise.resolve()
@@ -384,14 +385,14 @@ export default function EventsPage() {
   const adminName = adminUser ? (adminUser.fullName || adminUser.username) : 'Admin';
 
   useEffect(() => {
-    if (!session) {
+    if (!session || !isAdmin) {
       setUsersList([]);
       return;
     }
     let cancelled = false;
     void crmService.getUsers().then(users => { if (!cancelled) setUsersList(users || []); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [session]);
+  }, [session, isAdmin]);
 
   useEffect(() => {
     if (!session || !eventIdParam) {

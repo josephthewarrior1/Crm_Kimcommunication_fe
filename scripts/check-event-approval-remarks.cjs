@@ -237,6 +237,7 @@ async function checkPage(initialQuery = '?eventId=17', expectedInitialTab, check
   const toolbar = () => toolbarComponent(find('ParticipantToolbar').props);
   const remarksSelect = () => nodes(toolbar()).find(node => node.type === 'select' && node.props.id === 'participant-remarks-filter');
   render(); await settle();
+  assert.equal(calls.some(call => call.name === 'getUsers'), auth.isAdmin, 'Only CRM admins load the full user list');
   if (checkPicActions) {
     const workspace = () => find('EventStatistics').props;
     assert.equal(workspace().isAdmin, false, 'The transfer fixture uses a manager, not an admin');
@@ -547,6 +548,7 @@ async function mountApprovalComponent(name, initialProps, responses = {}, auth =
     if (module.endsWith('/utils/notesHelper')) return notes;
     if (module.endsWith('/utils/statusHelper')) return status;
     if (module.endsWith('/utils/registrationDate')) return registrationDate;
+    if (module.endsWith('/utils/emsSyncNotice')) return compile('lib/utils/emsSyncNotice.ts', unexpected);
     if (module.endsWith('/utils/columnConfigHelper')) return compile('app/dashboard/events/utils/columnConfigHelper.ts', unexpected);
     if (module.endsWith('/utils/phoneHelper')) return compile('app/dashboard/database/utils/phoneHelper.ts', unexpected);
     if (module.endsWith('/utils/emailInput')) return compile('app/dashboard/database/utils/emailInput.ts', dependencies);

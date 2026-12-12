@@ -18,7 +18,7 @@ import { normalizePhone } from '../database/utils/phoneHelper';
 import { companySearchTerm, getCompaniesWithDirectorySearch } from './companyDirectorySearch';
 
 export default function CompaniesPage() {
-  const { isAdmin, isManager, isUser } = useAuth();
+  const { user, isAdmin, isManager, isUser } = useAuth();
   const searchParams = useSearchParams();
   const router = useRouter();
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -27,14 +27,16 @@ export default function CompaniesPage() {
   const [contactsLoading, setContactsLoading] = useState(false);
   const [contactsError, setContactsError] = useState(false);
   const detailRequest = useRef<AbortController | null>(null);
-  const listRequest = useRef<AbortController | null>(null);
   const directoryRequest = useRef<AbortController | null>(null);
   useEffect(() => () => {
     detailRequest.current?.abort();
-    listRequest.current?.abort();
   }, []);
   const [industryOptions, setIndustryOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(false);
+  const [filterError, setFilterError] = useState(false);
+  const [listRevision, reloadList] = React.useReducer(n => n + 1, 0);
+  const [filterRevision, reloadFilters] = React.useReducer(n => n + 1, 0);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterIndustry, setFilterIndustry] = useState('');
   const [filterGroup, setFilterGroup] = useState('');
@@ -137,9 +139,20 @@ export default function CompaniesPage() {
     return () => window.clearTimeout(timer);
   }, [directoryEnabled, query, refreshDirectoryProfiles]);
 
+  // Filter options don't depend on the current search, sort or page.
   useEffect(() => {
-    void loadData();
-  }, [searchQuery, filterIndustry, filterGroup, currentPage, sortBy, sortOrder, matchingDirectoryIds]);
+    if (!user) return;
+    const controller = new AbortController();
+    setFilterError(false);
+    void crmService.getCompanyFilterOptions(controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      setGroups(data.groups);
+      setIndustryOptions(data.industries);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFilterError(true);
+    });
+    return () => controller.abort();
+  }, [user?.id, filterRevision]);
 
   useEffect(() => {
     const searchVal = searchParams.get('search');
@@ -153,36 +166,31 @@ export default function CompaniesPage() {
     setCurrentPage(1);
   }, [searchQuery, filterIndustry, filterGroup]);
 
-  async function loadData() {
-    listRequest.current?.abort();
+  useEffect(() => {
+    if (!user) return;
     const controller = new AbortController();
-    listRequest.current = controller;
     setLoading(true);
-    try {
-      const [cData, filterData] = await Promise.all([
-        getCompaniesWithDirectorySearch({
-          search: searchQuery || undefined,
-          industry: filterIndustry || undefined,
-          groupId: filterGroup || undefined,
-          sortBy,
-          sortOrder,
-          page: currentPage,
-          size: itemsPerPage
-        }, matchingDirectoryIds ? matchingDirectoryIds.split(',') : [], controller.signal),
-        crmService.getCompanyFilterOptions(controller.signal)
-      ]);
+    setListError(false);
+    void getCompaniesWithDirectorySearch({
+      search: searchQuery || undefined,
+      industry: filterIndustry || undefined,
+      groupId: filterGroup || undefined,
+      sortBy,
+      sortOrder,
+      page: currentPage,
+      size: itemsPerPage
+    }, matchingDirectoryIds ? matchingDirectoryIds.split(',') : [], controller.signal).then(cData => {
       if (controller.signal.aborted) return;
       setCompanies(cData.items);
       setTotalItems(cData.total);
       setTotalPages(cData.totalPages);
-      setGroups(filterData.groups.map(group => ({ id: group.id, name: group.name })));
-      setIndustryOptions(filterData.industries);
-    } catch {
-      if (!controller.signal.aborted) toast.error('Failed to load companies data');
-    } finally {
+    }).catch(() => {
+      if (!controller.signal.aborted) setListError(true);
+    }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
-    }
-  }
+    });
+    return () => controller.abort();
+  }, [user?.id, searchQuery, filterIndustry, filterGroup, currentPage, sortBy, sortOrder, matchingDirectoryIds, listRevision]);
 
   async function openCompanyDetail(company: Company) {
     if (directoryProfiles[company.id]) void refreshDirectoryProfiles();
@@ -214,7 +222,8 @@ export default function CompaniesPage() {
       await crmService.createCompany(data, groupId);
       toast.success('Company created successfully!');
       setIsModalOpen(false);
-      loadData();
+      reloadList();
+      reloadFilters();
     } catch (err: any) {
       toast.error(err.message || 'Failed to create company');
     } finally {
@@ -228,7 +237,8 @@ export default function CompaniesPage() {
     try {
       await crmService.updateCompany(editingCompany.id, data, groupId);
       toast.success('Company updated successfully!');
-      await loadData();
+      reloadList();
+      reloadFilters();
       setIsEditModalOpen(false);
       setEditingCompany(null);
     } catch (err: any) {
@@ -246,7 +256,8 @@ export default function CompaniesPage() {
       toast.success('Company deleted successfully!');
       setIsDeleteConfirmOpen(false);
       setDeletingCompany(null);
-      loadData();
+      reloadList();
+      reloadFilters();
     } catch (err: any) {
       toast.error(err.message || 'Failed to delete company');
     } finally {
@@ -364,10 +375,23 @@ export default function CompaniesPage() {
         )}
       </div>
 
+      {filterError && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+          Pilihan industri dan grup gagal dimuat.
+          <button type="button" onClick={reloadFilters} className="font-semibold text-blue-700 underline">Muat ulang filter</button>
+        </div>
+      )}
+
       {/* Companies List Table */}
       {loading ? (
         <div className="h-[40vh] flex items-center justify-center">
           <Loader2 className="w-8 h-8 animate-spin text-blue-605" />
+        </div>
+      ) : listError ? (
+        <div role="alert" className="p-8 text-center border border-slate-200 rounded-2xl bg-white shadow-sm">
+          <h3 className="font-bold text-slate-800">Daftar perusahaan gagal dimuat</h3>
+          <p className="mt-1 text-sm text-slate-600">Pencarian dan filter kamu tetap tersimpan di halaman ini.</p>
+          <button type="button" onClick={reloadList} className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Coba lagi</button>
         </div>
       ) : companies.length === 0 ? (
         <div className="p-12 text-center border border-slate-200 rounded-2xl bg-white shadow-sm">
