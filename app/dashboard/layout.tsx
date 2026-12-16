@@ -54,8 +54,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { user, logout, isLoading, isAdmin, isManager, isUser } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [menu, setMenu] = useState<{ path: string; kind: 'mobile' | 'account' } | null>(null);
+  if (menu && menu.path !== pathname) setMenu(null);
+  const mobileMenuOpen = menu?.path === pathname && menu.kind === 'mobile';
+  const dropdownOpen = menu?.path === pathname && menu.kind === 'account';
+  const setMobileMenuOpen = (open: boolean) => setMenu(open ? { path: pathname, kind: 'mobile' } : null);
+  const setDropdownOpen = (open: boolean) => setMenu(open ? { path: pathname, kind: 'account' } : null);
   const accountButtonRef = React.useRef<HTMLButtonElement>(null);
   const centralAccounts = tagtogSsoEnabled && process.env.NEXT_PUBLIC_TAGTOG_ROLE_MANAGEMENT_ENABLED === 'true';
   const isViewer = isUser || (!isAdmin && !isManager);
@@ -68,15 +72,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [isLoading, user, isViewer, pathname, router]);
 
   useEffect(() => {
-    setMobileMenuOpen(false);
-    setDropdownOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
     if (!mobileMenuOpen) return;
     const desktop = window.matchMedia('(min-width: 768px)');
     const closeOnDesktop = () => {
-      if (desktop.matches) setMobileMenuOpen(false);
+      if (desktop.matches) setMenu(null);
     };
     closeOnDesktop();
     desktop.addEventListener('change', closeOnDesktop);

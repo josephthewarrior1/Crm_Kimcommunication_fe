@@ -51,16 +51,39 @@ const EVENT_CACHE_LIMIT = 20;
 function useSearchAfterTyping(value: string) {
   const search = value.trim();
   const [settled, setSettled] = useState(search);
+  // Clearing a search is immediate. A new query must not revive the old result.
+  if (!search && settled) setSettled('');
   useEffect(() => {
-    if (search === settled) return;
-    if (!search) {
-      setSettled('');
-      return;
-    }
+    if (!search || search === settled) return;
     const timer = setTimeout(() => setSettled(search), 250);
     return () => clearTimeout(timer);
   }, [search, settled]);
   return search ? settled : '';
+}
+
+function usePageFor(scope: string) {
+  const [previous, setPrevious] = useState(scope);
+  const [page, setPage] = useState(1);
+  if (scope !== previous) {
+    setPrevious(scope);
+    if (page !== 1) setPage(1);
+  }
+  return [scope === previous ? page : 1, setPage] as const;
+}
+
+function useParticipantSelection(tableKey: string | null, items: readonly { id: number }[] | undefined) {
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [previous, setPrevious] = useState({ tableKey, items });
+  // A different event, page or filter must never reuse a selection, even for matching IDs.
+  if (previous.tableKey !== tableKey || previous.items !== items) {
+    setPrevious({ tableKey, items });
+    if (selectedIds.length) {
+      const visible = new Set(items?.map(item => item.id));
+      const next = previous.tableKey === tableKey ? selectedIds.filter(id => visible.has(id)) : [];
+      if (next.length !== selectedIds.length) setSelectedIds(next);
+    }
+  }
+  return [selectedIds, setSelectedIds] as const;
 }
 
 function useEventLookup<T>(
@@ -73,6 +96,8 @@ function useEventLookup<T>(
   const cache = React.useRef(new Map<string, { data: T; expires: number }>());
   const cacheScope = React.useRef({ session, revision });
   const [result, setResult] = useState<{ session: string; key: string; data?: T }>();
+  // The key describes the query. Recreated callbacks alone must not trigger requests.
+  const fetchCurrent = React.useEffectEvent(load);
 
   useEffect(() => {
     if (cacheScope.current.session !== session || cacheScope.current.revision !== revision) {
@@ -87,7 +112,7 @@ function useEventLookup<T>(
     }
 
     const controller = new AbortController();
-    void load(controller.signal).then(data => {
+    void fetchCurrent(controller.signal).then(data => {
       if (controller.signal.aborted) return;
       cache.current.delete(key);
       cache.current.set(key, { data, expires: Date.now() + EVENT_CACHE_TTL });
@@ -102,8 +127,7 @@ function useEventLookup<T>(
       if (errorMessage) toast.error(errorMessage);
     });
     return () => controller.abort();
-    // The key includes all the query inputs used by load.
-  }, [session, key, revision]);
+  }, [session, key, revision, errorMessage]);
 
   const current = result?.session === session && result.key === key ? result : undefined;
   const data = current?.data;
@@ -118,6 +142,16 @@ function useEventLookup<T>(
 }
 
 export default function EventsPage() {
+  const auth = useAuth();
+  const { user, isAuthenticated, isLoading, isAdmin, isManager, isUser } = auth;
+  const identity = !isLoading && isAuthenticated && user
+    ? JSON.stringify([user.id, isAdmin, isManager, isUser])
+    : '';
+  // Discard forms, selected participants and admin-only results on an account or role switch.
+  return <EventsWorkspace key={identity} auth={auth} />;
+}
+
+function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const selectedEventId = crmEventIdFromQuery(searchParams);
@@ -125,15 +159,14 @@ export default function EventsPage() {
   const tabParam = searchParams.get('tab');
   const activeTab: EventTab = EVENT_TABS.includes(tabParam as EventTab) ? tabParam as EventTab : 'request';
 
-  const { isAdmin, isManager, isUser, user, token, isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAdmin, isManager, isUser, user, token, isAuthenticated, isLoading: authLoading } = auth;
   const isViewer = isUser || (!isAdmin && !isManager);
   const session = !authLoading && isAuthenticated && user
     ? `${user.id}:${isAdmin}:${isViewer}:${tagtogSsoEnabled ? 'tagtog' : token}`
     : '';
   const [searchQuery, setSearchQuery] = useState('');
   const eventSearch = useSearchAfterTyping(searchQuery);
-  const [eventPage, setEventPage] = useState({ search: '', page: 1 });
-  const eventListPage = eventPage.search === eventSearch ? eventPage.page : 1;
+  const [eventListPage, setEventListPage] = usePageFor(eventSearch);
   const eventListPageSize = 12;
   const [eventListRevision, setEventListRevision] = useState(0);
   const [pmsSyncSession, setPmsSyncSession] = useState<string | null>(null);
@@ -148,7 +181,6 @@ export default function EventsPage() {
   const checkEventDatabaseCompleteness = (contact: Database) =>
     checkDatabaseCompleteness(contact, selectedEvent?.syncDestination || undefined);
   const [participantRevision, setParticipantRevision] = useState(0);
-  const [selectedParticipantIds, setSelectedParticipantIds] = useState<number[]>([]);
   const [isBatchUpdating, setIsBatchUpdating] = useState(false);
   const [participantSearchQuery, setParticipantSearchQuery] = useState('');
   const participantSearch = useSearchAfterTyping(participantSearchQuery);
@@ -161,7 +193,6 @@ export default function EventsPage() {
   const [filterReminderH7, setFilterReminderH7] = useState('');
   const [filterReminderH3, setFilterReminderH3] = useState('');
   const [filterReminderH1, setFilterReminderH1] = useState('');
-  const [participantPage, setParticipantPage] = useState({ scope: '', page: 1 });
   const [pageSize, setPageSize] = useState(25);
 
   const getEventStatus = (startDateStr: string | null | undefined, endDateStr: string | null | undefined) => {
@@ -262,6 +293,32 @@ export default function EventsPage() {
   const [selectedEngagementParticipant, setSelectedEngagementParticipant] = useState<EventParticipant | null>(null);
   const [isManagePicsModalOpen, setIsManagePicsModalOpen] = useState(false);
 
+  const handleResetFilters = () => {
+    setParticipantSearchQuery('');
+    setFilterCompany('');
+    setFilterPosition('');
+    setFilterIndustry('');
+    setFilterConfirmationStatus('');
+    setFilterRemarks('');
+    setFilterReminderHariH('');
+    setFilterReminderH7(''); setFilterReminderH3(''); setFilterReminderH1('');
+    setFilterPic('');
+  };
+
+  // Covers browser back/forward as well as clicks. Preserve the event list search.
+  const [previousEvent, setPreviousEvent] = useState(eventIdParam);
+  if (previousEvent !== eventIdParam) {
+    setPreviousEvent(eventIdParam);
+    setLoadedEvent(null);
+    handleResetFilters();
+    setSelectedEngagementParticipant(null);
+    setActiveParticipant(null);
+    setIsEmsSyncOpen(false);
+    setIsManagePicsModalOpen(false);
+    setIsImportParticipantsModalOpen(false);
+    setImportParticipantsFile(null);
+  }
+
   const handleOpenEngagementModal = (participant: EventParticipant) => {
     setSelectedEngagementParticipant(participant);
   };
@@ -311,14 +368,7 @@ export default function EventsPage() {
     filterReminderH7, filterReminderH3, filterReminderH1, filterReminderHariH, participantSearch]);
   const statisticsQuery = { ...eventFilters, pic: isAdmin ? filterPic || undefined : undefined };
   const filterScope = JSON.stringify([eventIdParam, eventFilters, scopedPic]);
-  const currentPage = participantPage.scope === filterScope ? participantPage.page : 1;
-
-  const setCurrentPage = (value: React.SetStateAction<number>) => {
-    setParticipantPage({ scope: filterScope, page: typeof value === 'function' ? value(currentPage) : value });
-  };
-  const setEventListPage = (value: (current: number) => number) => {
-    setEventPage({ search: eventSearch, page: value(eventListPage) });
-  };
+  const [currentPage, setCurrentPage] = usePageFor(filterScope);
 
   const getParticipantQueryParams = () => ({ ...eventFilters, pic: scopedPic, page: currentPage, size: pageSize });
   const listParams = { search: eventSearch || undefined, page: eventListPage, size: eventListPageSize };
@@ -339,6 +389,7 @@ export default function EventsPage() {
   const filterOptions = useEventLookup(session, statisticsKey, participantRevision,
     signal => crmService.getEventParticipantFilterOptions(eventId!, statisticsQuery, signal), '');
   const participants = React.useMemo(() => [...(table.data?.items || [])].sort((a, b) => a.id - b.id), [table.data]);
+  const [selectedParticipantIds, setSelectedParticipantIds] = useParticipantSelection(tableKey, table.data?.items);
   const participantsTotal = table.data?.total || 0;
   const loadingParticipants = table.loading;
   const eventStatistics = statistics.data;
@@ -358,7 +409,7 @@ export default function EventsPage() {
       throw new Error('Participant list changed while loading');
     }
     return items;
-  }, [eventId, eventFilters, scopedPic, filterPic, session]);
+  }, [eventId, eventFilters, scopedPic, filterPic]);
 
   const refreshParticipants = () => {
     setParticipantRevision(revision => revision + 1);
@@ -389,24 +440,15 @@ export default function EventsPage() {
   const adminName = adminUser ? (adminUser.fullName || adminUser.username) : 'Admin';
 
   useEffect(() => {
-    if (!session || !isAdmin) {
-      setUsersList([]);
-      return;
-    }
+    if (!session || !isAdmin) return;
     let cancelled = false;
     void crmService.getUsers().then(users => { if (!cancelled) setUsersList(users || []); }).catch(() => {});
     return () => { cancelled = true; };
   }, [session, isAdmin]);
 
   useEffect(() => {
-    if (!session || !eventIdParam) {
-      setLoadedEvent(null);
-      return;
-    }
+    if (!session || !eventIdParam) return;
     const controller = new AbortController();
-    handleResetFilters();
-    setSelectedEngagementParticipant(null);
-    setActiveParticipant(null);
     void crmService.getEventById(Number(eventIdParam), controller.signal).then(event => {
       if (!controller.signal.aborted) setLoadedEvent({ session, event });
     }).catch(() => {
@@ -423,27 +465,6 @@ export default function EventsPage() {
     void loadEligibleManagers(eventId, controller.signal);
     return () => controller.abort();
   }, [session, eventId]);
-
-  useEffect(() => {
-    setEventPage(current => current.search === eventSearch ? current : { search: eventSearch, page: 1 });
-  }, [eventSearch]);
-
-  useEffect(() => {
-    setParticipantPage(current => current.scope === filterScope ? current : { scope: filterScope, page: 1 });
-  }, [filterScope]);
-
-  useEffect(() => {
-    setSelectedParticipantIds(current => current.length ? [] : current);
-  }, [session, tableKey]);
-
-  useEffect(() => {
-    if (!table.data) return;
-    const visible = new Set(table.data.items.map(participant => participant.id));
-    setSelectedParticipantIds(current => {
-      const next = current.filter(id => visible.has(id));
-      return next.length === current.length ? current : next;
-    });
-  }, [table.data]);
 
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -784,18 +805,6 @@ export default function EventsPage() {
     }
 
     refreshParticipants();
-  };
-
-  const handleResetFilters = () => {
-    setParticipantSearchQuery('');
-    setFilterCompany('');
-    setFilterPosition('');
-    setFilterIndustry('');
-    setFilterConfirmationStatus('');
-    setFilterRemarks('');
-    setFilterReminderHariH('');
-    setFilterReminderH7(''); setFilterReminderH3(''); setFilterReminderH1('');
-    setFilterPic('');
   };
 
   const handleAddParticipant = async (databaseIds: number[], notes: string) => {

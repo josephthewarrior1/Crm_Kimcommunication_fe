@@ -283,6 +283,78 @@ test('the CRM dialog refreshes participants only for a completion from its own E
   assert.equal(syncs, 1);
 });
 
+function eventHooks() {
+  const file = path.join(root, 'app/dashboard/events/page.tsx');
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
+  } }).outputText;
+  const state = [], page = {}, auth = { user: { id: 1 }, isAuthenticated: true, isAdmin: true };
+  let cursor, dirty;
+  const react = {
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in state)) state[i] = initial;
+      return [state[i], next => {
+        const value = typeof next === 'function' ? next(state[i]) : next;
+        if (!Object.is(state[i], value)) dirty = true;
+        state[i] = value;
+      }];
+    },
+    useEffect() {},
+  };
+  const imports = { react, 'react/jsx-runtime': require('react/jsx-runtime'),
+    '../../../lib/context/AuthContext': { useAuth: () => auth } };
+  new Function('exports', 'require', code +
+    '\nexports.hooks = { usePageFor, useParticipantSelection, useSearchAfterTyping };')(page, name => imports[name] || {});
+  function render(fn, ...args) {
+    for (let pass = 0; pass < 5; pass++) {
+      cursor = 0;
+      dirty = false;
+      const result = fn(...args);
+      if (!dirty) return result;
+    }
+    assert.fail('Event state failed to settle');
+  }
+  return { ...page.hooks, render, auth, workspaceKey: () => page.default().key };
+}
+
+test('Events resets the workspace on a role change, account switch and logout', () => {
+  const { auth, workspaceKey } = eventHooks();
+  const admin = workspaceKey();
+  assert.equal(workspaceKey(), admin);
+  auth.isAdmin = false;
+  const staff = workspaceKey();
+  assert.notEqual(staff, admin);
+  auth.user.id++;
+  const other = workspaceKey();
+  assert.notEqual(other, staff);
+  auth.isAuthenticated = false;
+  assert.notEqual(workspaceKey(), other);
+});
+
+test('Events clears a search immediately and does not restore old pages when navigating back', () => {
+  const { render, usePageFor } = eventHooks();
+  render(usePageFor, 'event-a')[1](4);
+  assert.equal(render(usePageFor, 'event-a')[0], 4);
+  assert.equal(render(usePageFor, 'event-b')[0], 1);
+  assert.equal(render(usePageFor, 'event-a')[0], 1);
+  const search = eventHooks();
+  assert.equal(search.render(search.useSearchAfterTyping, ' alice '), 'alice');
+  assert.equal(search.render(search.useSearchAfterTyping, ' '), '');
+  assert.equal(search.render(search.useSearchAfterTyping, 'bob'), '');
+});
+
+test('A participant refresh keeps only visible IDs and a different event or filter clears all IDs', () => {
+  const { render, useParticipantSelection } = eventHooks();
+  const first = [{ id: 1 }, { id: 2 }], next = [{ id: 2 }, { id: 3 }];
+  render(useParticipantSelection, 'a', first)[1]([1, 2]);
+  assert.deepEqual(render(useParticipantSelection, 'a', next)[0], [2]);
+  assert.deepEqual(render(useParticipantSelection, 'b', next)[0], []);
+  assert.deepEqual(render(useParticipantSelection, 'a', first)[0], []);
+  render(useParticipantSelection, 'a', first)[1]([1]);
+  assert.deepEqual(render(useParticipantSelection, 'a', undefined)[0], []);
+});
+
 test('Events has no duplicate Portal shortcut for any role and refreshes the list in place after a PMS batch', () => {
   const file = path.join(root, 'app/dashboard/events/page.tsx');
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
@@ -291,7 +363,7 @@ test('Events has no duplicate Portal shortcut for any role and refreshes the lis
   const state = [], params = new URLSearchParams(), page = {};
   let cursor, role;
   const imports = {
-    react: { useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }),
+    react: { useEffect() {}, useEffectEvent: fn => fn, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }),
       useState(value) {
         const i = cursor++;
         if (!(i in state)) state[i] = value;
@@ -313,7 +385,8 @@ test('Events has no duplicate Portal shortcut for any role and refreshes the lis
       if (Array.isArray(node)) return node.forEach(collect);
       if (node?.props) { nodes.push(node); collect(node.props.children); }
     }
-    collect(page.default());
+    const workspace = page.default();
+    collect(workspace.type(workspace.props));
     assert.ok(!nodes.some(n => n.props.href === '/api/tagtog/data-sync' || n.props.children === 'Hubungkan PMS, EMS dan CRM'));
     return { trigger: nodes.find(n => n.type === 'button' && n.props.children.includes?.('Sync PMS Events')),
       dialog: nodes.find(n => n.props.source === 'pms') };
