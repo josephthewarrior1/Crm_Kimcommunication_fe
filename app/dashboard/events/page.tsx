@@ -1,7 +1,7 @@
 'use client';
 
 import { tagtogSsoEnabled } from '../../../lib/utils/tagtogAuth';
-import { crmDataSyncHref, crmEventIdFromQuery } from '../../../lib/utils/tagtogDataSync';
+import { crmEventIdFromQuery } from '../../../lib/utils/tagtogDataSync';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -136,7 +136,10 @@ export default function EventsPage() {
   const eventListPage = eventPage.search === eventSearch ? eventPage.page : 1;
   const eventListPageSize = 12;
   const [eventListRevision, setEventListRevision] = useState(0);
-  const [isPmsSyncOpen, setIsPmsSyncOpen] = useState(false);
+  const [pmsSyncSession, setPmsSyncSession] = useState<string | null>(null);
+  const isPmsSyncOpen = Boolean(session && pmsSyncSession === session && !eventIdParam);
+  // A session switch or navigation must consume the click, even if the old account returns.
+  if (pmsSyncSession && !isPmsSyncOpen) setPmsSyncSession(null);
 
   // Selected Event & Participants state
   const [loadedEvent, setLoadedEvent] = useState<{ session: string; event: Event } | null>(null);
@@ -1298,11 +1301,10 @@ export default function EventsPage() {
           </div>
           {!isViewer && (
             <div className="flex flex-wrap items-center gap-2.5 self-start sm:justify-end sm:self-auto">
-              {tagtogSsoEnabled && <a href={crmDataSyncHref()} className="px-2 py-2 text-sm font-medium text-slate-600 underline underline-offset-2 hover:text-blue-700">
-                Hubungkan PMS, EMS dan CRM
-              </a>}
               <button
-                onClick={() => setIsPmsSyncOpen(true)}
+                onClick={() => setPmsSyncSession(session)}
+                disabled={!session || isPmsSyncOpen}
+                title={tagtogSsoEnabled ? 'Sinkronkan semua proyek PMS dengan Add-on yang bisa Anda akses' : undefined}
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:bg-emerald-400 text-white text-sm font-medium rounded-lg shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed"
               >
                 <RefreshCw className="w-4 h-4" />
@@ -1987,16 +1989,18 @@ export default function EventsPage() {
       {tagtogSsoEnabled && !isViewer && !eventIdParam && isPmsSyncOpen && <TagtogSyncDialog
         key={session}
         source="pms"
-        onClose={() => setIsPmsSyncOpen(false)}
+        onClose={() => setPmsSyncSession(null)}
         onSynced={id => {
-          setIsPmsSyncOpen(false);
           setEventListRevision(revision => revision + 1);
-          router.push('/dashboard/events?eventId=' + id);
+          if (id !== undefined) {
+            setPmsSyncSession(null);
+            router.push('/dashboard/events?eventId=' + id);
+          }
         }}
       />}
       <PmsSyncDialog
         isOpen={isPmsSyncOpen && !tagtogSsoEnabled}
-        onClose={() => setIsPmsSyncOpen(false)}
+        onClose={() => setPmsSyncSession(null)}
         onSynced={async () => { await loadData(); }}
       />
 

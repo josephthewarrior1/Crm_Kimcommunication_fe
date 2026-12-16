@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import styles from './tagtog-signin.module.css';
 
 type Recovery = { message: string; canRetry: boolean };
@@ -38,7 +39,10 @@ export default function TagtogRecovery({ reason, returnTo }: { reason: string; r
   return (
     <main className={styles.screen} lang="id">
       <section className={styles.content} aria-labelledby="crm-recovery-title">
-        <p className={styles.brand}>TAGTOG CRM</p>
+        <p className={styles.brand}>
+          <Image src="/tagtog-symbol.svg" alt="" width={36} height={24} unoptimized />
+          TAGTOG CRM
+        </p>
         <h1 className={styles.title} id="crm-recovery-title">CRM belum bisa dibuka</h1>
         <p className={styles.message}>{message}</p>
         <a className={styles.action} href={href}>{canRetry ? 'Coba lagi' : 'Kembali ke TAGTOG'}</a>

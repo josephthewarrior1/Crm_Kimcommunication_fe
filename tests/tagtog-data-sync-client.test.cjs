@@ -283,19 +283,129 @@ test('the CRM dialog refreshes participants only for a completion from its own E
   assert.equal(syncs, 1);
 });
 
-test('a PMS import opens a native event only on valid completion from the project picker', () => {
-  const origin = 'https://portal.example.test', frameWindow = {}, events = [], effects = [];
-  const state = [{ status: 'ready', frame: { origin, src: origin + '/integrasi/crm/proyek-pms' } }, 0, false, null];
+test('Events has no duplicate Portal shortcut for any role and refreshes the list in place after a PMS batch', () => {
+  const file = path.join(root, 'app/dashboard/events/page.tsx');
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
+  } }).outputText;
+  const state = [], params = new URLSearchParams(), page = {};
+  let cursor, role;
+  const imports = {
+    react: { useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }),
+      useState(value) {
+        const i = cursor++;
+        if (!(i in state)) state[i] = value;
+        return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
+      } },
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'next/navigation': { useSearchParams: () => params, useRouter: () => ({ push: () => assert.fail('Unexpected navigation') }) },
+    '../../../lib/utils/tagtogAuth': { tagtogSsoEnabled: true },
+    '../../../lib/utils/tagtogDataSync': helper(),
+    '../../../lib/context/AuthContext': { useAuth: () => ({ user: { id: 1 }, isAuthenticated: true, [role]: true }) },
+    './utils/notesHelper': { isEmsApprovalEvent: () => false },
+    './utils/columnConfigHelper': { getEventColumnConfig: () => ({}) },
+  };
+  new Function('exports', 'require', code)(page, name => imports[name] || {});
+  function render() {
+    cursor = 0;
+    const nodes = [];
+    function collect(node) {
+      if (Array.isArray(node)) return node.forEach(collect);
+      if (node?.props) { nodes.push(node); collect(node.props.children); }
+    }
+    collect(page.default());
+    assert.ok(!nodes.some(n => n.props.href === '/api/tagtog/data-sync' || n.props.children === 'Hubungkan PMS, EMS dan CRM'));
+    return { trigger: nodes.find(n => n.type === 'button' && n.props.children.includes?.('Sync PMS Events')),
+      dialog: nodes.find(n => n.props.source === 'pms') };
+  }
+  for (role of ['isAdmin', 'isManager', 'isUser']) {
+    state.length = 0;
+    const { trigger, dialog } = render();
+    assert.equal(dialog, undefined);
+    if (role === 'isUser') { assert.equal(trigger, undefined); continue; }
+    trigger.props.onClick();
+    const opened = render().dialog;
+    assert.ok(opened);
+    opened.props.onSynced();
+    assert.equal(render().dialog.key, opened.key);
+    params.set('eventId','17');
+    assert.equal(render().dialog, undefined);
+    params.delete('eventId');
+  }
+});
+
+function projectFrame() {
+  const origin = 'https://portal.example.test', events = [], effects = [], sent = [], closed = [];
+  const frameWindow = { postMessage: (data, target) => sent.push([data.type, target]) };
+  const state = [{ status: 'ready', frame: { origin, src: origin + '/integrasi/crm/proyek-pms' } }, 0, false, null, false];
+  const refs = [];
   const jsx = (type, props) => ({ type, props });
-  let receive;
+  let receive, timer, index, refIndex;
   const { TagtogSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
-    react: { useEffect: fn => effects.push(fn), useRef: () => ({ current: { contentWindow: frameWindow } }),
-      useState: () => [state.shift(), () => {}] },
+    react: { useEffect: fn => effects.push(fn),
+      useRef: value => refs[refIndex++] ??= { current: value ?? { contentWindow: frameWindow } },
+      useState: () => { const i = index++; return [state[i], value => { state[i] = value; }]; } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    '@/components/ui/dialog': { Dialog() {}, DialogContent() {}, DialogHeader() {}, DialogTitle() {} },
-  }, { window: { addEventListener(type, fn) { assert.equal(type, 'message'); receive = fn; }, removeEventListener() {} } });
-  TagtogSyncDialog({ source: 'pms', onSynced: id => events.push(id), onClose() {} });
-  effects[1]();
+    '@/components/ui/dialog': { Dialog() {}, DialogContent() {}, DialogDescription() {}, DialogHeader() {}, DialogTitle() {} },
+  }, { window: { addEventListener(type, fn) { assert.equal(type, 'message'); receive = fn; }, removeEventListener() {},
+    setTimeout(fn) { timer = fn; } } });
+  function render() {
+    index = refIndex = effects.length = 0;
+    const view = TagtogSyncDialog({ source: 'pms', onSynced: id => events.push(id), onClose: () => closed.push(true) });
+    effects[1](); effects[2]();
+    return view;
+  }
+  render();
+  return { origin, frameWindow, sent, closed, events, render, receive: message => receive(message), timeout: () => timer() };
+}
+
+test('a PMS batch starts once from its own ready frame and refreshes the list once, without opening a specific event', () => {
+  const { origin, frameWindow, sent, closed, events, render, receive } = projectFrame();
+  const ready = { origin, source: frameWindow, data: { type: 'tagtog.crm-project-import.ready' } };
+  const completed = { ...ready, data: { type: 'tagtog.crm-project-import.batch-completed' } };
+  receive(completed);
+  receive({ ...ready, source: {} });
+  receive({ ...ready, origin: 'https://foreign.example' });
+  receive({ ...ready, data: { type: 'tagtog.crm-event-sync.ready' } });
+  assert.deepEqual(sent, []);
+  const iframe = render().props.children.props.children.find(node => node?.type === 'iframe');
+  assert.match(iframe.props.title, /hasil sinkronisasi/i);
+  iframe.props.onLoad();
+  receive(ready);
+  render().props.onOpenChange(false);
+  receive(ready);
+  iframe.props.onLoad();
+  receive({ ...completed, source: {} });
+  receive({ ...completed, origin: 'https://foreign.example' });
+  receive({ ...ready, data: { type: 'tagtog.crm-project-import.completed', crmEventId: 42 } });
+  assert.deepEqual(events, []);
+  assert.deepEqual(closed, []);
+  receive(completed);
+  render();
+  receive(completed);
+  receive(ready);
+  assert.deepEqual(sent, [['tagtog.crm-project-import.hello', origin], ['tagtog.crm-project-import.start', origin]]);
+  assert.deepEqual(events, [undefined]);
+  assert.deepEqual(closed, []);
+  render().props.onOpenChange(false);
+  assert.deepEqual(closed, [true]);
+});
+
+test('a stalled batch can be closed without retrying or claiming a success', () => {
+  const { origin, frameWindow, sent, closed, events, render, receive, timeout } = projectFrame();
+  receive({ origin, source: frameWindow, data: { type: 'tagtog.crm-project-import.ready' } });
+  render();
+  timeout();
+  const view = render();
+  assert.match(JSON.stringify(view), /periksa daftar event/);
+  view.props.onOpenChange(false);
+  assert.deepEqual(closed, [true]);
+  assert.deepEqual(events, []);
+  assert.equal(sent.length, 1);
+});
+
+test('a legacy PMS import opens a native event only on valid completion from the project picker', () => {
+  const { origin, frameWindow, events, receive } = projectFrame();
   const message = { origin, source: frameWindow, data: { type: 'tagtog.crm-project-import.completed', crmEventId: 42 } };
   receive({ ...message, source: {} });
   receive({ ...message, origin: 'https://foreign.example' });

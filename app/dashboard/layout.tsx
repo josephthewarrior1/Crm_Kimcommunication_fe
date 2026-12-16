@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useAuth } from '../../lib/context/AuthContext';
@@ -128,7 +129,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const renderTagtogLinks = () => tagtogSsoEnabled && (
     <>
       <a href="/api/tagtog/portal" className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-        <LayoutDashboard aria-hidden="true" className="h-4 w-4 text-slate-500" />TAGTOG Workspace
+        <Image src="/tagtog-symbol.svg" alt="" width={22} height={15} unoptimized className="shrink-0" />
+        TAGTOG Workspace
       </a>
       <a href="/api/tagtog/portal?logout=1" className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50">
         <LogOut aria-hidden="true" className="h-4 w-4" />Keluar dari semua aplikasi

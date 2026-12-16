@@ -1,15 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 type Frame = { src: string; origin: string };
 type FrameState = { status: 'loading' } | { status: 'ready'; frame: Frame } | { status: 'error'; message: string };
 
 type SyncProps = { onClose: () => void } & (
   { source: 'ems'; eventId: number; onSynced: () => void } |
-  { source: 'pms'; onSynced: (eventId: number) => void }
+  { source: 'pms'; onSynced: (eventId?: number) => void }
 );
+
+const projectPrefix = 'tagtog.crm-project-import.';
 
 export function TagtogSyncDialog(props: SyncProps) {
   const { onClose, onSynced } = props;
@@ -20,6 +22,9 @@ export function TagtogSyncDialog(props: SyncProps) {
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [frameHeight, setFrameHeight] = useState<number | null>(null);
+  const projectRun = useRef<'waiting' | 'running' | 'finished'>('waiting');
+  const [delayed, setDelayed] = useState(false);
+  const blockClose = busy && !delayed;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,11 +54,25 @@ export function TagtogSyncDialog(props: SyncProps) {
     function receive(event: MessageEvent) {
       if (state.status !== 'ready' || !iframe.current?.contentWindow || event.source !== iframe.current.contentWindow
         || event.origin !== state.frame.origin || !event.data || (!isProject && event.data.crmEventId !== eventId)) return;
-      const prefix = isProject ? 'tagtog.crm-project-import.' : 'tagtog.crm-event-sync.';
-      if (event.data.type === prefix + 'busy' && typeof event.data.busy === 'boolean') setBusy(event.data.busy);
+      const prefix = isProject ? projectPrefix : 'tagtog.crm-event-sync.';
+      if (isProject && event.data.type === projectPrefix + 'ready' && projectRun.current === 'waiting') {
+        // Only this click may start a batch. Reloading the frame must not start another one.
+        projectRun.current = 'running';
+        setBusy(true);
+        iframe.current.contentWindow.postMessage({ type: projectPrefix + 'start' }, state.frame.origin);
+      }
+      if (isProject && event.data.type === projectPrefix + 'batch-completed' && projectRun.current === 'running') {
+        projectRun.current = 'finished';
+        setBusy(false);
+        setDelayed(false);
+        onSynced();
+      }
+      if (event.data.type === prefix + 'busy' && typeof event.data.busy === 'boolean'
+        && (!isProject || projectRun.current === 'waiting')) setBusy(event.data.busy);
       if (event.data.type === prefix + 'resize' && Number.isSafeInteger(event.data.height) && event.data.height > 0)
         setFrameHeight(Math.min(704, Math.max(160, event.data.height)));
-      if (event.data.type === prefix + 'completed' && Number.isSafeInteger(event.data.crmEventId) && event.data.crmEventId > 0) {
+      if (event.data.type === prefix + 'completed' && Number.isSafeInteger(event.data.crmEventId) && event.data.crmEventId > 0
+        && (!isProject || projectRun.current === 'waiting')) {
         setBusy(false);
         onSynced(event.data.crmEventId);
       }
@@ -62,10 +81,26 @@ export function TagtogSyncDialog(props: SyncProps) {
     return () => window.removeEventListener('message', receive);
   }, [eventId, isProject, state, onSynced]);
 
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent aria-describedby={undefined} className="max-w-3xl" onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
-      <DialogHeader><DialogTitle>{isProject ? 'Sync PMS Events' : 'Tarik peserta dari EMS'}</DialogTitle></DialogHeader>
-      {state.status === 'loading' && <p role="status" className="p-6 text-sm text-slate-600">{isProject ? 'Memuat proyek PMS…' : 'Memuat pilihan event EMS…'}</p>}
+  useEffect(() => {
+    if (!isProject || !busy) return;
+    const timer = window.setTimeout(() => setDelayed(true), 5 * 60_000);
+    return () => window.clearTimeout(timer);
+  }, [isProject, busy]);
+
+  return <Dialog open onOpenChange={open => { if (!open && !blockClose) onClose(); }}>
+    <DialogContent {...(!isProject && { 'aria-describedby': undefined })}
+      className={isProject && blockClose ? 'max-w-3xl [&_.ms-modal-close]:!hidden' : 'max-w-3xl'}
+      onPointerDownOutside={event => { if (blockClose) event.preventDefault(); }}>
+      <DialogHeader>
+        <DialogTitle>{isProject ? 'Sync PMS Events' : 'Tarik peserta dari EMS'}</DialogTitle>
+        {isProject && <DialogDescription>
+          CRM menyinkronkan semua proyek ber-Add-on yang bisa Anda akses. Pilih sumber peserta EMS di masing-masing event.
+        </DialogDescription>}
+      </DialogHeader>
+      {delayed && <p role="alert" className="px-6 pt-4 text-sm text-amber-800">
+        Sinkronisasi belum memberikan hasil akhir. Jika Anda menutup jendela ini, periksa daftar event sebelum mencoba lagi.
+      </p>}
+      {state.status === 'loading' && <p role="status" className="p-6 text-sm text-slate-600">{isProject ? 'Menghubungkan CRM ke PMS…' : 'Memuat pilihan event EMS…'}</p>}
       {state.status === 'error' && <div className="p-6 text-sm">
         <p role="alert" className="mb-3 text-slate-700">{state.message}</p>
         <button type="button" className="ms-modal-secondary" onClick={() => {
@@ -73,7 +108,11 @@ export function TagtogSyncDialog(props: SyncProps) {
           setAttempt(value => value + 1);
         }}>Coba lagi</button>
       </div>}
-      {state.status === 'ready' && <iframe ref={iframe} title={isProject ? 'Pilih proyek dan tinjau event CRM' : 'Pilih event EMS dan tinjau peserta'} src={state.frame.src}
+      {state.status === 'ready' && <iframe ref={iframe} title={isProject ? 'Progres dan hasil sinkronisasi event PMS' : 'Pilih event EMS dan tinjau peserta'} src={state.frame.src}
+        onLoad={() => {
+          if (isProject && projectRun.current === 'waiting')
+            iframe.current?.contentWindow?.postMessage({ type: projectPrefix + 'hello' }, state.frame.origin);
+        }}
         sandbox="allow-forms allow-same-origin allow-scripts" referrerPolicy="origin"
         style={frameHeight ? {height: `min(70dvh, ${frameHeight}px)`} : undefined}
         className="block h-[min(70dvh,44rem)] min-h-0 w-full border-0 bg-white" />}
