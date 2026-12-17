@@ -262,6 +262,7 @@ test('the CRM dialog refreshes participants only for a completion from its own E
   const jsx = (type, props) => ({ type, props });
   let receive, syncs = 0;
   const { TagtogSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
+    '@/lib/utils/tagtogDataSync': helper(),
     react: { useEffect: fn => effects.push(fn), useRef: () => ({ current: { contentWindow: frameWindow } }),
       useState: () => [state.shift(), value => updates.push(value)] },
     'react/jsx-runtime': { jsx, jsxs: jsx },
@@ -355,13 +356,13 @@ test('A participant refresh keeps only visible IDs and a different event or filt
   assert.deepEqual(render(useParticipantSelection, 'a', undefined)[0], []);
 });
 
-test('Events has no duplicate Portal shortcut for any role and refreshes the list in place after a PMS batch', () => {
+test('Events gates PMS sync by package and role, keeps Create Event and refreshes the list after a batch', () => {
   const file = path.join(root, 'app/dashboard/events/page.tsx');
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   } }).outputText;
   const state = [], params = new URLSearchParams(), page = {};
-  let cursor, role;
+  let cursor, role, pmsIncluded;
   const imports = {
     react: { useEffect() {}, useEffectEvent: fn => fn, useMemo: fn => fn(), useCallback: fn => fn, useRef: current => ({ current }),
       useState(value) {
@@ -373,7 +374,7 @@ test('Events has no duplicate Portal shortcut for any role and refreshes the lis
     'next/navigation': { useSearchParams: () => params, useRouter: () => ({ push: () => assert.fail('Unexpected navigation') }) },
     '../../../lib/utils/tagtogAuth': { tagtogSsoEnabled: true },
     '../../../lib/utils/tagtogDataSync': helper(),
-    '../../../lib/context/AuthContext': { useAuth: () => ({ user: { id: 1 }, isAuthenticated: true, [role]: true }) },
+    '../../../lib/context/AuthContext': { useAuth: () => ({ user: { id: 1, pmsIncluded }, isAuthenticated: true, [role]: true }) },
     './utils/notesHelper': { isEmsApprovalEvent: () => false },
     './utils/columnConfigHelper': { getEventColumnConfig: () => ({}) },
   };
@@ -389,10 +390,21 @@ test('Events has no duplicate Portal shortcut for any role and refreshes the lis
     collect(workspace.type(workspace.props));
     assert.ok(!nodes.some(n => n.props.href === '/api/tagtog/data-sync' || n.props.children === 'Hubungkan PMS, EMS dan CRM'));
     return { trigger: nodes.find(n => n.type === 'button' && n.props.children.includes?.('Sync PMS Events')),
+      create: nodes.find(n => n.type === 'button' && n.props.children.includes?.('Create Event')),
       dialog: nodes.find(n => n.props.source === 'pms') };
   }
   for (role of ['isAdmin', 'isManager', 'isUser']) {
     state.length = 0;
+    for (pmsIncluded of [false, undefined]) {
+      const locked = render();
+      if (role === 'isUser') { assert.equal(locked.trigger, undefined); continue; }
+      assert.equal(locked.trigger.props.disabled, true);
+      assert.equal(locked.trigger.props.onClick, undefined);
+      assert.match(locked.trigger.props.title, /PMS/);
+      assert.equal(typeof locked.create.props.onClick, 'function');
+      assert.equal(locked.dialog, undefined);
+    }
+    pmsIncluded = true;
     const { trigger, dialog } = render();
     assert.equal(dialog, undefined);
     if (role === 'isUser') { assert.equal(trigger, undefined); continue; }
@@ -401,6 +413,11 @@ test('Events has no duplicate Portal shortcut for any role and refreshes the lis
     assert.ok(opened);
     opened.props.onSynced();
     assert.equal(render().dialog.key, opened.key);
+    pmsIncluded = false;
+    assert.equal(render().dialog, undefined);
+    pmsIncluded = true;
+    assert.equal(render().dialog, undefined);
+    render().trigger.props.onClick();
     params.set('eventId','17');
     assert.equal(render().dialog, undefined);
     params.delete('eventId');
@@ -415,6 +432,7 @@ function projectFrame() {
   const jsx = (type, props) => ({ type, props });
   let receive, timer, index, refIndex;
   const { TagtogSyncDialog } = load('app/dashboard/events/components/TagtogEmsSyncDialog.tsx', {
+    '@/lib/utils/tagtogDataSync': helper(),
     react: { useEffect: fn => effects.push(fn),
       useRef: value => refs[refIndex++] ??= { current: value ?? { contentWindow: frameWindow } },
       useState: () => { const i = index++; return [state[i], value => { state[i] = value; }]; } },

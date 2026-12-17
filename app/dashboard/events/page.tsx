@@ -1,13 +1,13 @@
 'use client';
 
 import { tagtogSsoEnabled } from '../../../lib/utils/tagtogAuth';
-import { crmEventIdFromQuery } from '../../../lib/utils/tagtogDataSync';
+import { crmEventIdFromQuery, PMS_PACKAGE_HINT } from '../../../lib/utils/tagtogDataSync';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { crmService } from '../../../lib/services/crmService';
 import { Event, EmsSource, EventParticipant, Database, AppUser } from '../../../lib/types';
-import { CalendarDays, Plus, Loader2, UserPlus, Users, Edit2, Trash2, Download, ArrowLeft, Search, Eye, CheckCircle, Upload, RefreshCw, Columns } from 'lucide-react';
+import { CalendarDays, Plus, Loader2, UserPlus, Users, Edit2, Trash2, Download, ArrowLeft, Search, Eye, CheckCircle, Upload, RefreshCw, Columns, Crown } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../../lib/context/AuthContext';
 import * as XLSX from 'xlsx';
@@ -170,7 +170,8 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const eventListPageSize = 12;
   const [eventListRevision, setEventListRevision] = useState(0);
   const [pmsSyncSession, setPmsSyncSession] = useState<string | null>(null);
-  const isPmsSyncOpen = Boolean(session && pmsSyncSession === session && !eventIdParam);
+  const pmsLocked = tagtogSsoEnabled && user?.pmsIncluded !== true;
+  const isPmsSyncOpen = Boolean(!pmsLocked && session && pmsSyncSession === session && !eventIdParam);
   // A session switch or navigation must consume the click, even if the old account returns.
   if (pmsSyncSession && !isPmsSyncOpen) setPmsSyncSession(null);
 
@@ -1309,12 +1310,16 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
           {!isViewer && (
             <div className="flex flex-wrap items-center gap-2.5 self-start sm:justify-end sm:self-auto">
               <button
-                onClick={() => setPmsSyncSession(session)}
-                disabled={!session || isPmsSyncOpen}
-                title={tagtogSsoEnabled ? 'Sinkronkan semua proyek PMS dengan Add-on yang bisa Anda akses' : undefined}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:bg-emerald-400 text-white text-sm font-medium rounded-lg shadow-sm transition-all cursor-pointer disabled:cursor-not-allowed"
+                type="button"
+                onClick={pmsLocked ? undefined : () => setPmsSyncSession(session)}
+                disabled={pmsLocked || !session || isPmsSyncOpen}
+                title={pmsLocked ? PMS_PACKAGE_HINT : tagtogSsoEnabled ? 'Sinkronkan semua proyek PMS dengan Add-on yang bisa Anda akses' : undefined}
+                aria-describedby={pmsLocked ? 'pms-package-hint' : undefined}
+                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm rounded-lg shadow-sm cursor-pointer disabled:cursor-not-allowed ${pmsLocked
+                  ? 'border border-slate-300 bg-white font-semibold text-slate-800'
+                  : 'bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:bg-emerald-400 text-white font-medium transition-all'}`}
               >
-                <RefreshCw className="w-4 h-4" />
+                {pmsLocked ? <Crown aria-hidden="true" className="h-4 w-4 fill-current text-amber-500" /> : <RefreshCw className="w-4 h-4" />}
                 Sync PMS Events
               </button>
               <button
@@ -1324,6 +1329,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
                 <Plus className="w-4 h-4" />
                 Create Event
               </button>
+              {pmsLocked && <p id="pms-package-hint" className="basis-full text-xs text-slate-600 [@media(hover:hover)]:sr-only">{PMS_PACKAGE_HINT}</p>}
             </div>
           )}
         </div>

@@ -409,7 +409,7 @@ test('callback consumes the transaction before exchange so replay and expired ca
 
 test('successful callback retains CRM token server-side and returns only a sanitized fresh profile', async () => {
   const f = fixture(), signedIn = await login(f);
-  assert.deepEqual(signedIn.session.user, user);
+  assert.deepEqual(signedIn.session.user, { ...user, pmsIncluded: false });
   assert.match(signedIn.session.csrfToken, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(signedIn.session.token, undefined);
   assert.ok(!JSON.stringify(signedIn.session).includes('never-return-this'));
@@ -701,7 +701,8 @@ test('CRM event dialog resolves the configured, scoped frame only after authenti
 
 test('PMS import embeds only the configured CRM instance and requires a live native manager session', async () => {
   let roles = ['MANAGER'];
-  const f = fixture({ me: () => body({ ...user, roles }) });
+  let pmsIncluded = true;
+  const f = fixture({ me: () => body({ ...user, roles, pmsIncluded }) });
   const path = '/api/tagtog/project-import/embed';
   const resolveFrame = (query = '', cookie = '') => f.handlers.dataSync(request(path + query, { headers: { cookie } }), 'project');
   for (const query of ['?crmClientId=other', '?eventId=26', '?companyId=2', '?returnTo=/integrations']) {
@@ -710,11 +711,20 @@ test('PMS import embeds only the configured CRM instance and requires a live nat
   assert.equal((await resolveFrame()).status, 401);
   assert.equal(f.calls.length, 0);
   const signedIn = await login(f), before = f.calls.length;
+  assert.equal(signedIn.session.user.pmsIncluded, true);
   const frame = await resolveFrame('', signedIn.cookie);
   assert.equal(frame.status, 200);
   assert.equal(frame.headers.get('location'), null);
   assert.deepEqual(await frame.json(), { origin: config.portalUrl, src: config.portalUrl + '/integrasi/crm/proyek-pms?crmClientId=crm-local' });
   assert.deepEqual(f.calls.slice(before).map(call => call.url), [config.apiBaseUrl + '/api/auth/me']);
+  for (pmsIncluded of [false, undefined, 'true', 1]) {
+    const denied = await resolveFrame('', signedIn.cookie);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error, 'PMS_PACKAGE_REQUIRED');
+  }
+  const ems = await f.handlers.dataSync(request('/api/tagtog/data-sync/embed?eventId=7', { headers: { cookie: signedIn.cookie } }), 'event');
+  assert.equal(ems.status, 200);
+  pmsIncluded = true;
   roles = ['USER'];
   assert.equal((await resolveFrame('', signedIn.cookie)).status, 403);
 });

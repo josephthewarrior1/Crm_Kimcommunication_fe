@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PMS_PACKAGE_HINT } from '@/lib/utils/tagtogDataSync';
 
 type Frame = { src: string; origin: string };
 type FrameState = { status: 'loading' } | { status: 'ready'; frame: Frame } | { status: 'error'; message: string };
@@ -33,9 +34,13 @@ export function TagtogSyncDialog(props: SyncProps) {
       const response = await fetch(path, {
         credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
       });
-      if (response.status === 403) throw new Error(isProject
-        ? 'Minta admin kantor memberikan izin untuk mengimpor proyek PMS ke CRM.'
-        : 'Akun ini belum memiliki izin untuk menarik peserta ke event CRM ini.');
+      if (response.status === 403) {
+        if (!isProject) throw new Error('Akun ini belum memiliki izin untuk menarik peserta ke event CRM ini.');
+        const reason = await response.json().catch(() => null);
+        throw new Error(reason?.error === 'PMS_PACKAGE_REQUIRED'
+          ? PMS_PACKAGE_HINT
+          : 'Minta admin kantor memberikan izin untuk mengimpor proyek PMS ke CRM.');
+      }
       if (response.status === 401) throw new Error('Sesi CRM berakhir. Masuk kembali melalui TAGTOG.');
       if (response.status === 404) throw new Error(isProject ? 'Impor proyek PMS belum tersedia untuk CRM ini.' : 'Event CRM atau koneksi ke EMS belum tersedia.');
       if (!response.ok) throw new Error('Koneksi ke ' + (isProject ? 'PMS' : 'EMS') + ' belum bisa dibuka. Coba lagi.');

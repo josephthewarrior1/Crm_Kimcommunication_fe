@@ -1,6 +1,7 @@
 export interface AppUser {
   id: number;
   syncNoticeScope?: string;
+  pmsIncluded?: boolean;
   username: string;
   email: string;
   fullName?: string;

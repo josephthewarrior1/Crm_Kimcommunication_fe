@@ -1,5 +1,7 @@
 import { tagtogSsoEnabled } from './tagtogAuth';
 
+export const PMS_PACKAGE_HINT = 'Sinkronisasi memerlukan paket dengan PMS aktif.';
+
 export function positiveCrmEventId(value: unknown): number | null {
   if (typeof value === 'string' && !/^[1-9]\d*$/.test(value)) return null;
   if (typeof value !== 'string' && typeof value !== 'number') return null;

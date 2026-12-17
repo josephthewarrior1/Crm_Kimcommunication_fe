@@ -4,7 +4,7 @@ import { CRM_SETTINGS_PATH, getCrmSettingsEmbedOrigin } from './crmSettingsEmbed
 const OPAQUE = /^[A-Za-z0-9_-]{43}$/;
 const CODE = /^[A-Za-z0-9_-]{32,512}$/;
 const PRIVATE = { 'Cache-Control': 'no-store, max-age=0', Pragma: 'no-cache', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow' };
-type CrmUser = { id: number; username: string; email: string; fullName: string; roles: string[]; allowedEventIds: number[] };
+type CrmUser = { id: number; username: string; email: string; fullName: string; roles: string[]; allowedEventIds: number[]; pmsIncluded: boolean };
 type Transaction = { state: string; verifier: string; returnTo: string; expires: number };
 type Session = { token: string; csrf: string; expires: number; officeId?: number };
 export type TagtogStore = { transactions: Map<string, Transaction>; sessions: Map<string, Session> };
@@ -72,6 +72,7 @@ function publicUser(value: unknown): CrmUser | null {
     || !Array.isArray(user.roles) || !user.roles.length || user.roles.some(role => !['ADMIN', 'MANAGER', 'USER'].includes(role))) return null;
   return { id: Number(user.id), username: user.username.slice(0, 160), email: typeof user.email === 'string' ? user.email.slice(0, 320) : '',
     fullName: typeof user.fullName === 'string' ? user.fullName.slice(0, 240) : '', roles: [...user.roles],
+    pmsIncluded: user.pmsIncluded === true,
     allowedEventIds: Array.isArray(user.allowedEventIds) ? user.allowedEventIds.filter(id => Number.isSafeInteger(id) && id > 0) : [] };
 }
 
@@ -182,6 +183,7 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
         if (!user) { store.sessions.delete(current.id); return navigate(true, true); }
         if (store.sessions.get(current.id) !== current.session || current.session.expires <= now()) return navigate(true, true);
         if (!user.roles.some(role => role === 'ADMIN' || role === 'MANAGER')) return errorJson(403, 'DATA_SYNC_MANAGER_REQUIRED');
+        if (target === 'project' && !user.pmsIncluded) return errorJson(403, 'PMS_PACKAGE_REQUIRED');
         if (eventId !== null) {
           const event = await upstream('/api/events/' + eventId, { headers: { Authorization: 'Bearer ' + current.session.token, Accept: 'application/json' } });
           if (event.status === 401) { store.sessions.delete(current.id); return navigate(true, true); }
