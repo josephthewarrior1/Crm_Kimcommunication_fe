@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { Loader2, X } from 'lucide-react';
 import { Event, EventAvailableDatabasesResponse } from '../../../../lib/types';
 import { crmService } from '../../../../lib/services/crmService';
@@ -271,8 +272,8 @@ export const AddParticipantModal: React.FC<AddParticipantModalProps> = ({
                         />
                         <div className="min-w-0 break-words text-xs flex-1">
                           <p className="font-bold text-slate-900">{database.firstName} {database.lastName}</p>
-                          {database.company?.name && (
-                            <p className="text-[10px] text-slate-500 font-medium">{database.company.name}</p>
+                          {getContactOrganization(database).companyName && (
+                            <p className="text-[10px] text-slate-500 font-medium">{getContactOrganization(database).companyName}</p>
                           )}
 
                           {item.invitedEvents.length > 0 && (

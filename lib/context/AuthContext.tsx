@@ -3,7 +3,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { authService } from '../services/authService';
-import { auditLogService } from '../services/auditLogService';
 import { AppUser } from '../types';
 import { tagtogSsoEnabled, setTagtogCsrf, crmAuthHeaders, safeCrmReturnTo, startCrmSignIn } from '../utils/tagtogAuth';
 import { toast } from 'sonner';
@@ -144,8 +143,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('session', response.token);
       localStorage.setItem('user', JSON.stringify(userData));
       setToken(response.token); setUser(userData);
-      auditLogService.recordLog({ userId: userData.id, username: userData.username, userFullName: userData.fullName, userRole: userData.roles?.[0] || 'USER',
-        module: 'AUTH', actionType: 'LOGIN', targetName: 'Session Login', description: `Pengguna '${userData.username}' berhasil login ke sistem CRM.` });
       toast.success(`Welcome back, ${response.fullName || response.username}!`);
       router.push('/dashboard');
     } catch (error: any) { toast.error(error.message || 'Login failed. Please check your credentials.'); throw error; }

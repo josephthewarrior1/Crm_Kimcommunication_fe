@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { X, CheckCircle, Calendar, Phone, MessageSquare, Mail, Loader2, Users, ShieldAlert, UserX } from 'lucide-react';
 import { EventParticipant, AppUser, Database } from '../../../../lib/types';
 import { extractPicFromNotes, getPreEventApprovalStatus } from '../utils/notesHelper';
@@ -145,7 +146,7 @@ export const UpdateParticipantModal: React.FC<UpdateParticipantModalProps> = ({
         <div className="pr-8 break-words">
           <h3 className="ms-modal-title">Participant Detail & Qualification</h3>
           <p className="ms-modal-description mt-2">
-            Manage database: <strong className="text-slate-700">{activeParticipant.database.firstName} {activeParticipant.database.lastName}</strong> ({activeParticipant.database.company?.name || 'No Company'})
+            Manage database: <strong className="text-slate-700">{activeParticipant.database.firstName} {activeParticipant.database.lastName}</strong> ({getContactOrganization(activeParticipant.database).companyName || 'No Company'})
           </p>
         </div>
 
@@ -163,7 +164,7 @@ export const UpdateParticipantModal: React.FC<UpdateParticipantModalProps> = ({
             </div>
             <div>
               <span className="text-slate-400 font-bold block">Industry</span>
-              <p className="font-semibold text-slate-700 truncate">{activeParticipant.database.company?.industry || '-'}</p>
+              <p className="font-semibold text-slate-700 truncate">{getContactOrganization(activeParticipant.database).industry || '-'}</p>
             </div>
             <div>
               <span className="text-slate-400 font-bold block">Mobile Phone</span>

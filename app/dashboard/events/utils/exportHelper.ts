@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { Event, EventParticipant } from '../../../../lib/types';
-import { getContactOffice } from '../../../../lib/utils/companyBranch';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { extractPicFromNotes, getOfficeEmail, getPersonalEmail, getPreEventApprovalStatus } from './notesHelper';
 import { getStatusLabel } from './statusHelper';
 
@@ -47,13 +47,13 @@ export const exportParticipantsToExcel = (
 
       const exportObj: Record<string, any> = {
         'No': index + 1,
-        'Company Name': p.database.company?.name || '-',
+        'Company Name': getContactOrganization(p.database).companyName || '-',
         'Salutation': p.database.salutation || '-',
         'First Name': p.database.firstName || '-',
         'Last Name': p.database.lastName || '-',
         'Position': p.database.positionLevel || '-',
         'Job Title': p.database.jobTitle || '-',
-        'Office Phone': getContactOffice(p.database)?.officePhone || '-',
+        'Office Phone': getContactOrganization(p.database).officePhone || '-',
         'Mobile Phone': p.database.mobilePhone || '-',
         'Office Email': getOfficeEmail(p.database.emails),
         'Personal Email': getPersonalEmail(p.database.emails),
@@ -79,17 +79,17 @@ export const exportParticipantsToExcel = (
     dataToExport = filteredParticipants.map((p, index) => {
       return {
         'No': index + 1,
-        'Company Name': p.database.company?.name || '-',
+        'Company Name': getContactOrganization(p.database).companyName || '-',
         'Salutation': p.database.salutation || '-',
         'First Name': p.database.firstName || '-',
         'Last Name': p.database.lastName || '-',
         'Position': p.database.positionLevel || '-',
         'Job Title': p.database.jobTitle || '-',
-        'Office Phone': getContactOffice(p.database)?.officePhone || '-',
+        'Office Phone': getContactOrganization(p.database).officePhone || '-',
         'Mobile Phone': p.database.mobilePhone || '-',
         'Office Email': getOfficeEmail(p.database.emails),
         'Personal Email': getPersonalEmail(p.database.emails),
-        'Industry': p.database.company?.industry || '-',
+        'Industry': getContactOrganization(p.database).industry || '-',
         'H-7 Reminder': getReminderLabel(p.reminderH7),
         'H-3 Reminder': getReminderLabel(p.reminderH3),
         'H-1 Reminder': getReminderLabel(p.reminderH1),
@@ -103,17 +103,17 @@ export const exportParticipantsToExcel = (
     dataToExport = filteredParticipants.map((p, index) => {
       return {
         'No': index + 1,
-        'Company Name': p.database.company?.name || '-',
+        'Company Name': getContactOrganization(p.database).companyName || '-',
         'Salutation': p.database.salutation || '-',
         'First Name': p.database.firstName || '-',
         'Last Name': p.database.lastName || '-',
         'Position': p.database.positionLevel || '-',
         'Job Title': p.database.jobTitle || '-',
-        'Office Phone': getContactOffice(p.database)?.officePhone || '-',
+        'Office Phone': getContactOrganization(p.database).officePhone || '-',
         'Mobile Phone': p.database.mobilePhone || '-',
         'Office Email': getOfficeEmail(p.database.emails),
         'Personal Email': getPersonalEmail(p.database.emails),
-        'Industry': p.database.company?.industry || '-',
+        'Industry': getContactOrganization(p.database).industry || '-',
         'Hari H Reminder': getReminderLabel(p.reminderHariH),
         'Notes': p.notes || '-'
       };

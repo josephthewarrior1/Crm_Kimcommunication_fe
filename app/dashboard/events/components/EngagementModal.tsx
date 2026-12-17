@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { formatActivityTime } from '../utils/activityTime';
 import { Phone, Mail, MessageSquare, X, Loader2, CheckCircle2, History, Users, Settings2, ChevronDown, SquarePen } from 'lucide-react';
 import type { Database, EventParticipant, EventParticipantActivity } from '../../../../lib/types';
 import { crmService } from '../../../../lib/services/crmService';
@@ -139,29 +140,6 @@ export const EngagementModal: React.FC<EngagementModalProps> = ({
     { id: 'history', label: 'Riwayat aktivitas', icon: History },
   ] as const;
 
-  const formatTimestamp = (dateStr?: string) => {
-    if (!dateStr) return '-';
-    try {
-      let str = dateStr.trim();
-      if (!str.includes('Z') && !/[+-]\d{2}:?\d{2}$/.test(str)) {
-        str = str.replace(' ', 'T') + 'Z';
-      } else if (str.includes(' ') && !str.includes('T')) {
-        str = str.replace(' ', 'T');
-      }
-      const d = new Date(str);
-      if (isNaN(d.getTime())) return dateStr;
-      return d.toLocaleString('id-ID', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZone: 'Asia/Jakarta'
-      });
-    } catch {
-      return dateStr;
-    }
-  };
 
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
@@ -287,7 +265,7 @@ export const EngagementModal: React.FC<EngagementModalProps> = ({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                               <span className="text-sm font-semibold text-slate-900">{activityAppearance[type]?.label || act.activityType || 'Aktivitas'}</span>
-                              <time className="text-xs tabular-nums text-slate-500">{formatTimestamp(act.createdAt)}</time>
+                              <time className="text-xs tabular-nums text-slate-500">{formatActivityTime(act.createdAt)}</time>
                             </div>
                             {act.notes && <p className="whitespace-pre-wrap break-words text-[13px] leading-5 text-slate-600">{act.notes}</p>}
                           </div>

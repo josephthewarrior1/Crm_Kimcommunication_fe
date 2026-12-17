@@ -14,6 +14,8 @@ function compile(file, requireModule) {
   return sandbox.exports;
 }
 const phone = compile('app/dashboard/database/utils/phoneHelper.ts');
+const notes = compile('app/dashboard/events/utils/notesHelper.ts');
+const category = compile('app/dashboard/database/utils/emailCategory.ts', () => notes);
 const plain = value => JSON.parse(JSON.stringify(value));
 const text = node => node == null || typeof node === 'boolean' ? '' : typeof node !== 'object' ? String(node)
   : (node.props?.children || []).flat(Infinity).map(text).join('');
@@ -47,7 +49,7 @@ async function mount(database = {}, { branchValid = true, emails = [], isOpen = 
     getCompaniesList: async () => { companyReads.push('getCompaniesList'); return { items: company ? [company] : [] }; },
     getGroups: async () => { companyReads.push('getGroups'); return company?.group ? [company.group] : []; },
   };
-  for (const operation of ['createCompany', 'updateCompany', 'updateDatabase', 'addDatabaseEmail', 'updateDatabaseEmail', 'deleteDatabaseEmail']) {
+  for (const operation of ['createCompany', 'updateCompany', 'updateDatabase', 'saveDatabaseEmails']) {
     service[operation] = async (...args) => {
       calls.push({ operation, args });
       return operation === 'createCompany' ? { id: 100 } : {};
@@ -59,6 +61,7 @@ async function mount(database = {}, { branchValid = true, emails = [], isOpen = 
     '../../../../lib/services/crmService': { crmService: service },
     sonner: { toast: Object.fromEntries(['error', 'warning', 'success'].map(kind => [kind, message => messages.push({ kind, message })])) },
     '../utils/phoneHelper': phone,
+    '../utils/emailInput': compile('app/dashboard/database/utils/emailInput.ts', () => category),
     '../../../../lib/constants': { INDUSTRIES: [], REVENUE_SIZES: [], EMPLOYEE_SIZES: [] },
     './CompanyBranchSelect': { CompanyBranchSelect() {}, useCompanyBranches: companyId => { branchKeys.push(companyId); return { valid: branchValid }; } },
   };
@@ -186,11 +189,11 @@ async function mount(database = {}, { branchValid = true, emails = [], isOpen = 
     }
     await edited.change('e.g. name@gmail.com', 'updated@campus.ac.id');
     await edited.submit();
-    assert.deepEqual(edited.calls.map(call => call.operation), ['updateDatabase', 'updateDatabaseEmail'], 'Organization edits only update Participant and its chosen existing email');
+    assert.deepEqual(edited.calls.map(call => call.operation), ['updateDatabase', 'saveDatabaseEmails'], 'Organization edits only update Participant and its chosen existing email');
     const payload=edited.calls[0].args[1];
     for (const [key, [, value]] of Object.entries(organizationFields)) assert.equal(payload[key], key === 'organizationAddress' ? '' : 'Updated ' + value, 'Optional own text can be edited or cleared: ' + key);
     assert.equal(payload.institutionName, 'Local Campus'); assert.equal(payload.linkedinUrl, undefined, 'Hidden legacy LinkedIn is omitted rather than cleared');
-    assert.deepEqual(plain(edited.calls[1].args), [41, 91, { email: 'updated@campus.ac.id' }], 'Primary email ID is edited once; second stored email ID remains untouched');
+    assert.deepEqual(plain(edited.calls[1].args), [41, [{ id: 91, email: 'updated@campus.ac.id', emailType: 'personal', isCorporate: false }]], 'Primary email ID is edited once; second stored email ID remains untouched');
     assert.equal(storedEmails[1].email, 'other@gmail.com');
     assert.deepEqual(edited.companyReads, []); assert(edited.branchKeys.every(key => !key));
   }

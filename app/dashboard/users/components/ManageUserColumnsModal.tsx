@@ -5,9 +5,7 @@ import { crmService } from '../../../../lib/services/crmService';
 import { 
   EventColumnConfig, 
   ALL_EVENT_COLUMNS, 
-  DEFAULT_COLUMN_CONFIG, 
-  getEventColumnConfig, 
-  saveEventColumnConfig 
+  DEFAULT_COLUMN_CONFIG
 } from '../../events/utils/columnConfigHelper';
 import { toast } from 'sonner';
 
@@ -26,6 +24,10 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
   const [selectedEventId, setSelectedEventId] = useState<number | undefined>(undefined);
   const [config, setConfig] = useState<EventColumnConfig>(DEFAULT_COLUMN_CONFIG);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loaded, setLoaded] = useState('');
+  const scope = isOpen && user ? `${user.id}:${selectedEventId ?? 'default'}` : '';
+  const ready = loaded === scope && !saving;
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -36,7 +38,7 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
     if (isOpen && user) {
       setSearch('');
       setCurrentPage(1);
-      loadConfig(selectedEventId);
+      setSelectedEventId(undefined);
     }
   }, [isOpen, user]);
 
@@ -64,19 +66,22 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
     }
   };
 
-  const loadConfig = (eventId?: number) => {
-    if (!user) return;
-    const cfg = getEventColumnConfig(user.id, eventId);
-    setConfig(cfg);
-  };
-
-  const handleEventChange = (eventIdStr: string) => {
-    const evId = eventIdStr ? Number(eventIdStr) : undefined;
-    setSelectedEventId(evId);
-    if (user) {
-      setConfig(getEventColumnConfig(user.id, evId));
-    }
-  };
+  useEffect(() => {
+    setLoaded('');
+    if (!scope || !user) return;
+    let active = true;
+    crmService.getEventColumns(user.id, selectedEventId).then(columns => {
+      if (!active) return;
+      setConfig(columns);
+      setLoaded(scope);
+    }).catch(() => {
+      if (active) {
+        setLoaded('error');
+        toast.error('Pengaturan kolom belum berhasil dimuat.');
+      }
+    });
+    return () => { active = false; };
+  }, [scope, user, selectedEventId]);
 
   const toggleColumn = (key: keyof EventColumnConfig) => {
     setConfig(prev => ({
@@ -97,14 +102,18 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
     setConfig(DEFAULT_COLUMN_CONFIG);
   };
 
-  const handleSave = () => {
-    if (!user) return;
-    saveEventColumnConfig(config, user.id, selectedEventId);
-    const scopeLabel = selectedEventId 
-      ? `Event "${events.find(e => e.id === selectedEventId)?.name || selectedEventId}"` 
-      : 'semua Event (Default)';
-    toast.success(`Berhasil menyimpan tampilan kolom tabel untuk ${user.fullName || user.username} pada ${scopeLabel}!`);
-    onClose();
+  const handleSave = async () => {
+    if (!user || !ready) return;
+    setSaving(true);
+    try {
+      await crmService.saveEventColumns(user.id, config, selectedEventId);
+      toast.success(`Tampilan kolom untuk ${user.fullName || user.username} berhasil disimpan.`);
+      onClose();
+    } catch {
+      toast.error('Pengaturan kolom belum tersimpan. Coba lagi.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!isOpen || !user) return null;
@@ -128,6 +137,7 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            disabled={saving}
             className="ms-modal-close"
           >
             <X className="w-5 h-5" />
@@ -145,11 +155,16 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
             <div className="space-y-3">
               <select
                 value={selectedEventId || ''}
-                onChange={(e) => handleEventChange(e.target.value)}
+                aria-label="Pilih scope event"
+                disabled={saving}
+                onChange={e => setSelectedEventId(Number(e.target.value) || undefined)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold rounded-md focus:outline-none focus:border-blue-500 cursor-pointer"
               >
                 <option value="">Semua Event (Default General User)</option>
-                {events.map((ev) => (
+                {selectedEventId && !events.some(e => e.id === selectedEventId) && (
+                <option value={selectedEventId}>Event #{selectedEventId}</option>
+              )}
+              {events.map((ev) => (
                   <option key={ev.id} value={ev.id}>
                     Khusus Event: {ev.name}
                   </option>
@@ -208,7 +223,10 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
             </p>
           </div>
 
-          {/* Quick Actions */}
+          {loaded === 'error' ? (
+            <p role="alert">Gagal memuat pengaturan. Tutup dan buka kembali untuk mencoba lagi.</p>
+          ) : loaded !== scope ? <p role="status">Memuat pengaturan kolom…</p> : null}
+          <fieldset disabled={!ready} hidden={loaded !== scope} className="space-y-4">
           <div className="flex flex-wrap gap-3 items-center justify-between pt-2 border-t border-slate-100">
             <span className="text-xs font-semibold text-slate-700 normal-case tracking-wider">Daftar Kolom Tabel</span>
             <div className="flex items-center gap-2">
@@ -263,6 +281,7 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
               );
             })}
           </div>
+          </fieldset>
         </div>
 
         {/* Footer */}
@@ -270,6 +289,7 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={saving}
             className="ms-modal-secondary"
           >
             Batal
@@ -277,10 +297,11 @@ export const ManageUserColumnsModal: React.FC<ManageUserColumnsModalProps> = ({
           <button
             type="button"
             onClick={handleSave}
+            disabled={!ready}
             className="ms-modal-primary"
           >
             <Check className="w-4 h-4" />
-            Simpan Tampilan
+            {saving ? 'Menyimpan…' : 'Simpan Tampilan'}
           </button>
         </div>
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { Search, RefreshCw } from 'lucide-react';
 import { EventParticipant, AppUser, EventParticipantFilterOptions } from '../../../../lib/types';
 import { REMARK_OPTIONS } from '../utils/statusHelper';
@@ -73,13 +74,13 @@ export const ParticipantToolbar: React.FC<ParticipantToolbarProps> = ({
     filterPic;
 
   const companyOptions = filterOptions?.companies || Array.from(new Set(participants
-    .map(p => p.database.company?.name)
+    .map(p => getContactOrganization(p.database).companyName)
     .filter((value): value is string => Boolean(value)))).sort();
   const positionOptions = filterOptions?.positions || Array.from(new Set(participants
     .map(p => p.database?.positionLevel)
     .filter((value): value is string => Boolean(value)))).sort();
   const industryOptions = filterOptions?.industries || Array.from(new Set(participants
-    .map(p => p.database.company?.industry)
+    .map(p => getContactOrganization(p.database).industry)
     .filter((value): value is string => Boolean(value)))).sort();
   const picOptions = filterOptions?.pics || usersList.filter(user => {
     const uname = (user.username || '').toLowerCase();

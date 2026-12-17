@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import type { EventParticipant } from '../../../../lib/types';
 import { AlertCircle, Edit2, Trash2, ShieldAlert, UserX, MoreVertical } from 'lucide-react';
 import { extractPicFromNotes } from '../utils/notesHelper';
@@ -118,7 +119,7 @@ export const ReminderTable: React.FC<ReminderTableProps> = ({
             {(columnConfig.officeEmail !== false || columnConfig.personalEmail !== false) && <th className="py-3 px-3">Email</th>}
             {columnConfig.remarks !== false && <th className="py-3 px-3">Remarks</th>}
             {columnConfig.pic !== false && <th className="py-3 px-3">PIC</th>}
-            {columnConfig.remarks !== false && (
+            {columnConfig.approvalStatus !== false && (
               <>
                 <th className="py-3 px-3 text-center">H-7</th>
                 <th className="py-3 px-3 text-center">H-3</th>
@@ -130,7 +131,7 @@ export const ReminderTable: React.FC<ReminderTableProps> = ({
         </thead>
         <tbody className="divide-y divide-slate-100">
           {filteredParticipants.map((p) => {
-            const isTakeout = Boolean(p.notes?.includes('[TAKEOUT]') || p.notes?.includes('[Opt-Out]') || p.notes?.toLowerCase().includes('takeout') || (p.database as any)?.isRemovalRequested);
+            const isTakeout = Boolean(p.notes?.startsWith('[TAKEOUT]') || p.notes?.includes('[Opt-Out]') || (p.database as any)?.isRemovalRequested);
             const isTikus = Boolean(!isTakeout && (!p.database?.isActive || (p.database as any)?.isSuspected || p.notes?.includes('[TIKUS]') || p.notes?.includes('Tikus') || p.participantStatus === 'red'));
             const isDeclined = p.emsClientDeclineReviewRequired === true || p.confirmationStatus === 'decline' || p.confirmationStatus === 'declined';
             
@@ -226,7 +227,7 @@ export const ReminderTable: React.FC<ReminderTableProps> = ({
                 {columnConfig.companyName !== false && (
                   <td className="py-2.5 px-3 font-medium text-slate-700">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span>{p.database.company?.name || <span className="text-slate-400">-</span>}</span>
+                      <span>{getContactOrganization(p.database).companyName || <span className="text-slate-400">-</span>}</span>
                       {isTikus ? (
                         <span
                           className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium bg-rose-50 text-rose-600 rounded-md shrink-0 cursor-help"
@@ -251,7 +252,7 @@ export const ReminderTable: React.FC<ReminderTableProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <EmsCompanyReviewNotice companyReviewRequired={p.emsCompanyReviewRequired} crmCompanyName={p.database.company?.name} emsCompanyName={p.emsCompanyName} identityReviewMessage={p.emsIdentityReviewMessage} clientDeclineReviewRequired={p.emsClientDeclineReviewRequired} />
+                    <EmsCompanyReviewNotice companyReviewRequired={p.emsCompanyReviewRequired} crmCompanyName={getContactOrganization(p.database).companyName} emsCompanyName={p.emsCompanyName} identityReviewMessage={p.emsIdentityReviewMessage} clientDeclineReviewRequired={p.emsClientDeclineReviewRequired} />
                   </td>
                 )}
                 {columnConfig.salutation !== false && (
@@ -296,12 +297,12 @@ export const ReminderTable: React.FC<ReminderTableProps> = ({
                 {columnConfig.pic !== false && (
                   <td className="py-2.5 px-3 text-slate-700 font-medium whitespace-nowrap">
                     {(() => {
-                      const pic = extractPicFromNotes(p.notes).pic;
+                      const pic = p.pic || extractPicFromNotes(p.notes).pic;
                       return pic.toLowerCase() === 'admin' ? adminName : pic;
                     })()}
                   </td>
                 )}
-                {columnConfig.remarks !== false && (
+                {columnConfig.approvalStatus !== false && (
                   <>
                     {/* H-7 Dropdown */}
                     <td className="py-2.5 px-3">

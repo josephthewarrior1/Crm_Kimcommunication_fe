@@ -177,7 +177,7 @@ async function incompleteEventFlow() {
 async function serviceFlow() {
   const calls = [];
   class ApiService { postFormData(url, body) { calls.push({ url, body }); return Promise.resolve({}); } }
-  const { crmService } = compile('lib/services/crmService.ts', name => name === './apiService' ? { ApiService } : unexpected(name), { FormData, URLSearchParams });
+  const { crmService } = compile('lib/services/crmService.ts', name => name === './apiService' ? { ApiService } : require('./standalone-service.cjs')(name), { FormData, URLSearchParams });
   for (const destination of ['company', 'participant']) {
     await crmService.validateEventParticipantsImport(17, file, destination, 'pre_event');
     await crmService.importEventParticipants(17, file, destination, 'pre_event');

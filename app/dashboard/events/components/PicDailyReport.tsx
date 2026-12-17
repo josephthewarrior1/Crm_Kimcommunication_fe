@@ -1,4 +1,6 @@
 import React from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
+import { formatActivityTime } from '../utils/activityTime';
 import {
   Activity, CalendarDays, CheckCircle2, Clock, History, Loader2, Mail,
   MessageSquare, Phone, Sliders, UserCheck, Users, XCircle,
@@ -24,18 +26,6 @@ const presets = [
   { value: '30days', label: '30 hari terakhir' },
   { value: 'all', label: 'Semua periode' },
 ] as const;
-
-function formatWib(value?: string) {
-  if (!value) return '-';
-  let dateString = value.trim();
-  if (!dateString.includes('Z') && !/[+-]\d{2}:?\d{2}$/.test(dateString)) {
-    dateString = dateString.replace(' ', 'T') + 'Z';
-  }
-  const date = new Date(dateString);
-  return Number.isNaN(date.getTime()) ? value : `${date.toLocaleString('id-ID', {
-    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta',
-  })} WIB`;
-}
 
 export function PicDailyReport({
   selectedPic, startDate, endDate, datePreset, onStartDateChange, onEndDateChange,
@@ -186,7 +176,7 @@ export function PicDailyReport({
                   const type = (activity.activityType || '').toUpperCase();
                   const database = activity.eventParticipant?.database;
                   const targetName = activity.participantName || `${database?.firstName || ''} ${database?.lastName || ''}`.trim() || 'Peserta event';
-                  const targetCompany = activity.companyName || database?.company?.name;
+                  const targetCompany = activity.companyName || (database && getContactOrganization(database).companyName);
                   const targetPhone = activity.mobilePhone || database?.mobilePhone;
                   const Icon = type === 'CALL' ? Phone : type === 'WHATSAPP' ? MessageSquare : type === 'EMAIL' ? Mail : type === 'MEETING' ? Users : Sliders;
                   const typeLabel = type === 'CALL' ? 'Telepon' : type === 'WHATSAPP' ? 'WhatsApp' : type === 'EMAIL' ? 'Email' : type === 'SYSTEM' ? 'Sistem' : type === 'MEETING' ? 'Meeting' : type || 'Aktivitas';
@@ -210,7 +200,7 @@ export function PicDailyReport({
                             </div>
                             {(targetCompany || targetPhone) && <p className="mt-1 break-words text-xs leading-relaxed text-slate-500">{[targetCompany, targetPhone].filter(Boolean).join(' · ')}</p>}
                           </div>
-                          <time className="shrink-0 text-xs leading-5 text-slate-400">{formatWib(activity.createdAt)}</time>
+                          <time className="shrink-0 text-xs leading-5 text-slate-400">{formatActivityTime(activity.createdAt)}</time>
                         </div>
                         <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-600">{activity.notes || 'Aktivitas dicatat.'}</p>
                         <span className={`mt-2 inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium ${positive ? 'bg-teal-50 text-teal-700' : pending ? 'bg-blue-50 text-blue-700' : 'bg-slate-100 text-slate-600'}`}>

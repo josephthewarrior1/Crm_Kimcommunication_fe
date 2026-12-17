@@ -34,7 +34,11 @@ async function serviceFlow() {
       assert(event); Object.assign(event, clone(data)); writes.push({ url, data: clone(data) }); return clone(event);
     }
   }
-  const { crmService } = compile('lib/services/crmService.ts', { './apiService': { ApiService } }, {
+  const { crmService } = compile('lib/services/crmService.ts', {
+    './apiService': { ApiService },
+    '../utils/tagtogAuth': require('./standalone-service.cjs')('../utils/tagtogAuth'),
+    '../utils/tagtogDataSync': require('./standalone-service.cjs')('../utils/tagtogDataSync'),
+  }, {
     process: { env: { NEXT_PUBLIC_PMS_URL: 'http://pms-preview.invalid/events' } }, AbortSignal,
     fetch: async url => { assert.equal(url, 'http://pms-preview.invalid/events'); return { ok: true, json: async () => clone(source) }; },
   });

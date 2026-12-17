@@ -231,7 +231,7 @@ async function checkEmailMenu() {
 
   const calls = [];
   class ApiService { async post(...args) { calls.push(args); return { createdCount: 2 }; } }
-  const { CrmService } = compile('lib/services/crmService.ts', name => name === './apiService' ? { ApiService } : unexpected(name));
+  const { CrmService } = compile('lib/services/crmService.ts', name => name === './apiService' ? { ApiService } : require('./standalone-service.cjs')(name));
   await new CrmService().saveDatabaseEmails(72, entries);
   assert.equal(calls[0][0], '/api/databases/72/emails/batch');
   assert.deepEqual(plain(calls[0][1]), { emails: plain(entries) });

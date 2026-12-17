@@ -1,4 +1,5 @@
 import React from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { X, Loader2 } from 'lucide-react';
 import { EventParticipant } from '../../../../lib/types';
 
@@ -48,11 +49,11 @@ export const DeleteParticipantConfirmModal: React.FC<DeleteParticipantConfirmMod
           </div>
           <div>
             <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Company</span>
-            <span className="font-semibold text-slate-700">{deletingParticipant.database.company?.name || '-'}</span>
+            <span className="font-semibold text-slate-700">{getContactOrganization(deletingParticipant.database).companyName || '-'}</span>
           </div>
           <div>
             <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Industry</span>
-            <span className="font-semibold text-slate-700">{deletingParticipant.database.company?.industry || '-'}</span>
+            <span className="font-semibold text-slate-700">{getContactOrganization(deletingParticipant.database).industry || '-'}</span>
           </div>
         </div>
 

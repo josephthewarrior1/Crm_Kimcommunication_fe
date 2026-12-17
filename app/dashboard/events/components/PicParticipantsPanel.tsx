@@ -1,4 +1,5 @@
 import React from 'react';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { ArrowRight, Building2, History, Phone, Search, UserMinus, UserPlus, Users } from 'lucide-react';
 import type { AppUser, EventParticipant } from '../../../../lib/types';
 
@@ -49,7 +50,7 @@ export function PicParticipantsPanel({
   const query = searchQuery.toLowerCase();
   const available = others.filter(participant => [
     `${participant.database.firstName} ${participant.database.lastName}`,
-    participant.database.company?.name || '',
+    getContactOrganization(participant.database).companyName || '',
     participant.database.mobilePhone || '',
     participant.database.emails?.[0]?.email || '',
   ].some(value => value.toLowerCase().includes(query)));
@@ -96,7 +97,7 @@ export function PicParticipantsPanel({
                     <p className="break-words text-sm font-semibold leading-5 text-slate-900">{name}</p>
                     <div className="mt-2 flex items-start gap-2 text-xs leading-5 text-slate-600">
                       <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                      <span className="min-w-0 break-words">{participant.database.company?.name || '-'}</span>
+                      <span className="min-w-0 break-words">{getContactOrganization(participant.database).companyName || '-'}</span>
                     </div>
                     <div className="mt-1 flex items-start gap-2 text-xs leading-5 text-slate-500">
                       <Phone className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
@@ -203,7 +204,7 @@ export function PicParticipantsPanel({
                     <p className="break-words text-sm font-semibold leading-5 text-slate-900">{name}</p>
                     <div className="mt-2 flex items-start gap-2 text-xs leading-5 text-slate-600">
                       <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
-                      <span className="min-w-0 break-words">{participant.database.company?.name || '-'}</span>
+                      <span className="min-w-0 break-words">{getContactOrganization(participant.database).companyName || '-'}</span>
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
                       <span className={`min-w-0 break-words rounded px-2 py-1 text-xs font-medium ${unassigned ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-700'}`}>

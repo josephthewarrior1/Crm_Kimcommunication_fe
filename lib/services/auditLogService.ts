@@ -4,23 +4,7 @@ import * as XLSX from 'xlsx';
 
 const STORAGE_KEY = 'kim_crm_audit_logs';
 
-// Default initial log seed to give immediate visibility if DB is freshly cleaned
-const INITIAL_LOG_SEEDS: AuditLog[] = [
-  {
-    id: 1,
-    userId: 1,
-    username: 'admin',
-    userFullName: 'System Administrator',
-    userRole: 'ADMIN',
-    module: 'AUTH',
-    actionType: 'LOGIN',
-    targetId: null,
-    targetName: 'Session Auth',
-    description: 'Administrator logged in to CRM dashboard',
-    ipAddress: '127.0.0.1',
-    createdAt: new Date(Date.now() - 3600000 * 2).toISOString()
-  }
-];
+const INITIAL_LOG_SEEDS: AuditLog[] = [];
 
 export class AuditLogService extends ApiService {
   constructor() {
@@ -216,18 +200,18 @@ export class AuditLogService extends ApiService {
       createdAt: new Date().toISOString()
     };
 
-    // Save locally immediately
-    const existing = this.getLocalLogs();
-    this.saveLocalLogs([newLog, ...existing]);
-
-    // Send asynchronously to backend API
     try {
-      await this.post<AuditLog>('/api/audit-logs', newLog);
+      // The server owns the ID, actor, timestamp and client address.
+      const saved = await this.post<AuditLog>('/api/audit-logs', {
+        module: entry.module, actionType: entry.actionType, description: entry.description,
+        targetId: entry.targetId, targetName: entry.targetName,
+      });
+      this.saveLocalLogs([saved, ...this.getLocalLogs()]);
+      return saved;
     } catch {
-      // Backend not yet implementing endpoint or offline
+      this.saveLocalLogs([newLog, ...this.getLocalLogs()]);
+      return newLog;
     }
-
-    return newLog;
   }
 
   exportToExcel(logs: AuditLog[], filename: string = 'CRM_Activity_Audit_Logs.xlsx') {

@@ -117,6 +117,7 @@ async function checkPage(initialQuery = '?eventId=17', expectedInitialTab, check
   };
   const browserWindow = { history: nativeHistory, get location() { return currentUrl; } };
   const React = {
+    useEffectEvent: fn => fn,
     createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
     useState(initial) {
       const index = cursor++;
@@ -210,7 +211,8 @@ async function checkPage(initialQuery = '?eventId=17', expectedInitialTab, check
     if (name === 'xlsx') return { utils: { json_to_sheet: rows => ({ rows }), book_new: () => ({}), book_append_sheet: (book, sheet) => { book.sheet = sheet; } }, writeFile: book => writes.push(book) };
     if (name.endsWith('/utils/notesHelper')) return notes;
     if (name.endsWith('/utils/statusHelper')) return status;
-    if (name.endsWith('/utils/columnConfigHelper')) return { getEventColumnConfig: () => ({}) };
+    if (name.endsWith('/utils/columnConfigHelper')) return compile('app/dashboard/events/utils/columnConfigHelper.ts', unexpected);
+    if (name.endsWith('/utils/companyBranch')) return compile('lib/utils/companyBranch.ts', unexpected);
     if (name.endsWith('/utils/validationHelper')) return { checkDatabaseCompleteness: () => ({ isIncomplete: false, missingFields: [] }) };
     if (name.includes('/components/')) return new Proxy({}, { get: (_, key) => component(key) });
     return unexpected(name);
@@ -220,11 +222,10 @@ async function checkPage(initialQuery = '?eventId=17', expectedInitialTab, check
     setTimeout(callback, delay) { assert.equal(delay, 250); timers.set(++timerId, callback); return timerId; },
     clearTimeout(id) { timers.delete(id); },
   }).default;
-  const toolbarComponent = compile('app/dashboard/events/components/ParticipantToolbar.tsx', name => name === 'react' ? React :
-    name === 'lucide-react' ? {} : name.endsWith('/statusHelper') ? status : unexpected(name)).ParticipantToolbar;
+  const toolbarComponent = compile('app/dashboard/events/components/ParticipantToolbar.tsx', dependency).ParticipantToolbar;
   const find = name => nodes(tree).find(node => node.type === components[name]);
   const button = label => nodes(tree).find(node => node.type === 'button' && text(node) === label);
-  function render() { cursor = 0; changed = false; tree = Page(); while (effects.length) effects.shift()(); }
+  function render() { cursor = 0; changed = false; const page = Page(); tree = page.type(page.props); while (effects.length) effects.shift()(); }
   async function settle() {
     for (let i = 0; i < 40; i++) {
       await new Promise(setImmediate);
@@ -503,6 +504,7 @@ async function mountApprovalComponent(name, initialProps, responses = {}, auth =
   const hooks = [], effects = [], calls = [], messages = [];
   let cursor = 0, changed = false, tree;
   const React = {
+    useEffectEvent: fn => fn,
     Fragment: 'ReactFragment',
     createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
     useState(initial) {
@@ -547,6 +549,7 @@ async function mountApprovalComponent(name, initialProps, responses = {}, auth =
     if (module.endsWith('/services/crmService')) return { crmService: services };
     if (module.endsWith('/utils/notesHelper')) return notes;
     if (module.endsWith('/utils/statusHelper')) return status;
+    if (module.endsWith('/utils/activityTime')) return compile('app/dashboard/events/utils/activityTime.ts', unexpected);
     if (module.endsWith('/utils/registrationDate')) return registrationDate;
     if (module.endsWith('/utils/emsSyncNotice')) return compile('lib/utils/emsSyncNotice.ts', unexpected);
     if (module.endsWith('/utils/columnConfigHelper')) return compile('app/dashboard/events/utils/columnConfigHelper.ts', unexpected);

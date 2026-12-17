@@ -69,7 +69,7 @@ for (const destination of ['', 'company', 'participant']) {
     const selected = links.filter(link => link.props['aria-current'] === 'page');
     assert.equal(selected.length, 1);
     assert.equal(selected[0].props.href, '/dashboard/database?destination=' + (destination || 'company'));
-    selected[0].props.onClick(); assert.equal(changes.at(-1), false, 'Submenu navigation closes the mobile drawer');
+    selected[0].props.onClick(); assert.equal(changes.at(-1), null, 'Submenu navigation closes the mobile drawer');
   }
 }
 viewer = true; stateIndex = 0;

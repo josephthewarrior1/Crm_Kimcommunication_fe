@@ -65,7 +65,7 @@ export default function TakeoutRequestsPage() {
     if (!isAdmin || submittingId !== null) return;
     setSubmittingId(id);
     try {
-      await crmService.updateRemovalRequestStatus(id, status);
+      const result = await crmService.updateRemovalRequestStatus(id, status);
       
       if (user) {
         auditLogService.recordLog({
@@ -81,47 +81,16 @@ export default function TakeoutRequestsPage() {
         });
       }
 
-      toast.success('Permintaan takeout berhasil disetujui.');
+      if (status === 'rejected') {
+        toast.success(result.database?.isActive
+          ? 'Takeout dibatalkan. Kontak kembali aktif.'
+          : 'Takeout dibatalkan. Kontak tetap nonaktif.');
+      } else {
+        toast.success('Permintaan takeout berhasil disetujui.');
+      }
       loadTabDetails();
     } catch (err: any) {
       toast.error(err.message || 'Status permintaan belum berhasil diperbarui.');
-    } finally {
-      setSubmittingId(null);
-    }
-  };
-
-  const handleRestoreContact = async (rem: RemovalRequest) => {
-    if (!isAdmin || submittingId !== null) return;
-    setSubmittingId(rem.id);
-    try {
-      if (rem.database?.id) {
-        // Reactivate soft-deleted contact in local CRM database (send both isActive & active for Jackson compatibility)
-        await crmService.updateDatabase(rem.database.id, {
-          isActive: true,
-          active: true,
-        } as any);
-      }
-      await crmService.updateRemovalRequestStatus(rem.id, 'rejected');
-
-      if (user) {
-        const contactName = `${rem.database?.firstName || ''} ${rem.database?.lastName || ''}`.trim();
-        auditLogService.recordLog({
-          userId: user.id,
-          username: user.username,
-          userFullName: user.fullName,
-          userRole: user.roles?.[0] || 'ADMIN',
-          module: 'TAKEOUT',
-          actionType: 'REJECT_TAKEOUT',
-          targetId: rem.id,
-          targetName: contactName || `Kontak #${rem.database?.id}`,
-          description: `Memulihkan kontak '${contactName || rem.database?.id}' dan menolak takeout request.`
-        });
-      }
-
-      toast.success(`Kontak ID ${rem.database?.id} berhasil dipulihkan / diaktifkan kembali!`);
-      loadTabDetails();
-    } catch (err: any) {
-      toast.error(err.message || 'Gagal memulihkan kontak');
     } finally {
       setSubmittingId(null);
     }
@@ -162,7 +131,7 @@ export default function TakeoutRequestsPage() {
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
             <div>
               <h2 id="takeout-requests-title" className="text-base font-semibold text-slate-900">Daftar permintaan</h2>
-              <p className="mt-1 text-xs leading-5 text-slate-500">Setujui takeout atau tolak untuk mengaktifkan kembali kontak.</p>
+              <p className="mt-1 text-xs leading-5 text-slate-500">Membatalkan takeout hanya mengaktifkan kontak jika tidak ada pembatasan lain.</p>
             </div>
             <div className="relative w-full lg:max-w-sm">
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -244,16 +213,16 @@ export default function TakeoutRequestsPage() {
                               <button type="button" onClick={() => handleUpdateRemovalStatus(request.id, 'done', contactName)} disabled={submittingId !== null} aria-label={`Setujui takeout ${contactName}`} title="Setujui takeout; kontak tetap nonaktif" className="inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50">
                                 {busy ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <Check aria-hidden="true" className="h-3.5 w-3.5" />}Setujui
                               </button>
-                              <button type="button" onClick={() => handleRestoreContact(request)} disabled={submittingId !== null} aria-label={`Tolak takeout ${contactName} dan aktifkan kontak`} title="Tolak permintaan dan aktifkan kembali kontak" className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50"><X aria-hidden="true" className="h-3.5 w-3.5" />Tolak</button>
+                              <button type="button" onClick={() => handleUpdateRemovalStatus(request.id, 'rejected', contactName)} disabled={submittingId !== null} aria-label={`Tolak takeout ${contactName}`} title="Tolak permintaan takeout" className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50"><X aria-hidden="true" className="h-3.5 w-3.5" />Tolak</button>
                             </div>
                           ) : completed ? (
                             <div className="flex justify-end">
-                              <button type="button" onClick={() => handleRestoreContact(request)} disabled={submittingId !== null} aria-label={`Pulihkan kontak ${contactName}`} className="inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50">
+                              <button type="button" onClick={() => handleUpdateRemovalStatus(request.id, 'rejected', contactName)} disabled={submittingId !== null} aria-label={`Pulihkan kontak ${contactName}`} className="inline-flex min-h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50">
                                 {busy ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />}Pulihkan kontak
                               </button>
                             </div>
                           ) : request.status === 'rejected' ? (
-                            <span className="flex items-center justify-end gap-1.5 py-2 text-xs text-slate-500"><CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600" />Kontak aktif</span>
+                            <span className="flex items-center justify-end gap-1.5 py-2 text-xs text-slate-500"><CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600" />{request.database?.isActive ? 'Kontak aktif' : 'Kontak nonaktif'}</span>
                           ) : null}
                         </td>
                       </tr>

@@ -149,6 +149,7 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({
               <input
                 type="date"
                 value={editDateEnd}
+                min={editDateStart || undefined}
                 onChange={(e) => setEditDateEnd(e.target.value)}
                 className="w-full px-4 py-2 bg-slate-50 border border-slate-200 focus:border-[#5b5fc7] rounded-md text-slate-900 text-xs focus:outline-none focus:bg-white"
               />

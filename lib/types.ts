@@ -346,8 +346,29 @@ export interface EventAvailableDatabasesResponse {
   };
 }
 
+export interface EventColumnConfig {
+  companyName: boolean;
+  salutation: boolean;
+  firstName: boolean;
+  lastName: boolean;
+  positionLevel: boolean;
+  jobTitle: boolean;
+  officePhone: boolean;
+  mobilePhone: boolean;
+  officeEmail: boolean;
+  personalEmail: boolean;
+  industry: boolean;
+  telemarketingLogs: boolean;
+  remarks: boolean;
+  approvalStatus: boolean;
+  pic: boolean;
+  notes: boolean;
+}
+
 export interface EventParticipant {
   id: number;
+  /** Sent separately when the notes column is hidden. */
+  pic?: string;
   event: Event;
   database: Database;
   participantStatus: string; // white | yellow | green | red

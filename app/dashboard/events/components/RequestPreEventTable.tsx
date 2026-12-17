@@ -1,6 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import type { EventParticipant } from '../../../../lib/types';
-import { getContactOffice } from '../../../../lib/utils/companyBranch';
+import { getContactOrganization } from '../../../../lib/utils/companyBranch';
 import { AlertCircle, Phone, Mail, Edit2, Trash2, MoreVertical } from 'lucide-react';
 import { EventColumnConfig, DEFAULT_COLUMN_CONFIG } from '../utils/columnConfigHelper';
 import { getPreEventApprovalStatus, isEmsApprovalManaged, getOfficeEmail, getPersonalEmail } from '../utils/notesHelper';
@@ -163,10 +163,10 @@ export const RequestPreEventTable: React.FC<RequestPreEventTableProps> = ({
             const emsManaged = emsApprovalManaged || isEmsApprovalManaged(p);
             const preApproval = getPreEventApprovalStatus(p);
             const registrationDate = isDataList ? formatRegistrationDate(p) : null;
-            const officePhone = isDataList ? getContactOffice(p.database)?.officePhone : undefined;
+            const officePhone = isDataList ? getContactOrganization(p.database).officePhone : undefined;
             const { pic } = extractPicFromNotes(p.notes);
             const displayPic = pic.toLowerCase() === 'admin' ? (adminName || 'Admin') : pic;
-            const isTakeout = Boolean(p.notes?.includes('[TAKEOUT]') || p.notes?.includes('[Opt-Out]') || p.notes?.toLowerCase().includes('takeout') || (p.database as any)?.isRemovalRequested);
+            const isTakeout = Boolean(p.notes?.startsWith('[TAKEOUT]') || p.notes?.includes('[Opt-Out]') || (p.database as any)?.isRemovalRequested);
             const isTikus = Boolean(!isTakeout && (!p.database?.isActive || (p.database as any)?.isSuspected || p.notes?.includes('[TIKUS]') || p.notes?.includes('Tikus')));
 
             const { onRowClick, buttonProps } = getParticipantRowActions(p, openDetails);
@@ -249,8 +249,8 @@ export const RequestPreEventTable: React.FC<RequestPreEventTableProps> = ({
                 </td>
                 {columnConfig.companyName !== false && (
                   <td className="py-2.5 px-3 font-medium text-slate-700">
-                    {p.database.company?.name || <span className="text-slate-400">-</span>}
-                    <EmsCompanyReviewNotice companyReviewRequired={p.emsCompanyReviewRequired} crmCompanyName={p.database.company?.name} emsCompanyName={p.emsCompanyName} identityReviewMessage={p.emsIdentityReviewMessage} clientDeclineReviewRequired={p.emsClientDeclineReviewRequired} />
+                    {getContactOrganization(p.database).companyName || <span className="text-slate-400">-</span>}
+                    <EmsCompanyReviewNotice companyReviewRequired={p.emsCompanyReviewRequired} crmCompanyName={getContactOrganization(p.database).companyName} emsCompanyName={p.emsCompanyName} identityReviewMessage={p.emsIdentityReviewMessage} clientDeclineReviewRequired={p.emsClientDeclineReviewRequired} />
                   </td>
                 )}
                 {columnConfig.salutation !== false && (
@@ -327,7 +327,7 @@ export const RequestPreEventTable: React.FC<RequestPreEventTableProps> = ({
                     )}
                     {columnConfig.industry !== false && (
                       <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                        {p.database.company?.industry || '-'}
+                        {getContactOrganization(p.database).industry || '-'}
                       </td>
                     )}
                     <td className="py-2.5 px-3 whitespace-nowrap">

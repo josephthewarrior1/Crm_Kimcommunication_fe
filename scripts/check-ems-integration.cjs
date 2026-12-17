@@ -27,7 +27,8 @@ class MockApiService {
   async get(endpoint) { calls.push(endpoint); if (failure) throw failure; return response; }
 }
 const { crmService } = load('lib/services/crmService.ts', name => {
-  assert.equal(name, './apiService'); return { ApiService: MockApiService };
+  if (name === './apiService') return { ApiService: MockApiService };
+  return require('./standalone-service.cjs')(name);
 });
 (async () => {
   response = [{ id: '42', name: 'Legacy fixture' }];

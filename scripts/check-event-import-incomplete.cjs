@@ -164,7 +164,7 @@ async function modalFlow() {
 async function serviceFlow() {
   const calls = [];
   class ApiService { postFormData(url, body) { calls.push({ url, body }); return Promise.resolve({}); } }
-  const { crmService } = compile('lib/services/crmService.ts', name => name === './apiService' ? { ApiService } : unexpected(name), { FormData, URLSearchParams });
+  const { crmService } = compile('lib/services/crmService.ts', name => name === './apiService' ? { ApiService } : require('./standalone-service.cjs')(name), { FormData, URLSearchParams });
   await crmService.validateEventParticipantsImport(17, file, 'participant', 'request');
   await crmService.importEventParticipants(17, file, 'participant', 'request');
   assert.deepEqual(calls.map(call => call.url), ['/api/events/17/participants/import/validate', '/api/events/17/participants/import']);

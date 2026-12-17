@@ -1,21 +1,5 @@
-export interface EventColumnConfig {
-  companyName: boolean;
-  salutation: boolean;
-  firstName: boolean;
-  lastName: boolean;
-  positionLevel: boolean;
-  jobTitle: boolean;
-  officePhone: boolean;
-  mobilePhone: boolean;
-  officeEmail: boolean;
-  personalEmail: boolean;
-  industry: boolean;
-  telemarketingLogs: boolean;
-  remarks: boolean;
-  approvalStatus: boolean;
-  pic: boolean;
-  notes: boolean;
-}
+import type { EventColumnConfig } from '../../../../lib/types';
+export type { EventColumnConfig } from '../../../../lib/types';
 
 export const ALL_EVENT_COLUMNS: { key: keyof EventColumnConfig; label: string }[] = [
   { key: 'companyName', label: 'Company Name' },
@@ -53,34 +37,4 @@ export const DEFAULT_COLUMN_CONFIG: EventColumnConfig = {
   approvalStatus: true,
   pic: true,
   notes: true,
-};
-
-export const getEventColumnConfig = (userId?: number, eventId?: number): EventColumnConfig => {
-  if (typeof window === 'undefined' || !userId) return DEFAULT_COLUMN_CONFIG;
-
-  try {
-    if (eventId) {
-      const specific = localStorage.getItem(`crm_user_cols_${userId}_${eventId}`);
-      if (specific) return { ...DEFAULT_COLUMN_CONFIG, ...JSON.parse(specific) };
-    }
-    const userDefault = localStorage.getItem(`crm_user_cols_${userId}`);
-    if (userDefault) return { ...DEFAULT_COLUMN_CONFIG, ...JSON.parse(userDefault) };
-  } catch (err) {
-    console.error('Error reading column config:', err);
-  }
-
-  return DEFAULT_COLUMN_CONFIG;
-};
-
-export const saveEventColumnConfig = (config: EventColumnConfig, userId: number, eventId?: number) => {
-  if (typeof window === 'undefined' || !userId) return;
-  try {
-    if (eventId) {
-      localStorage.setItem(`crm_user_cols_${userId}_${eventId}`, JSON.stringify(config));
-    } else {
-      localStorage.setItem(`crm_user_cols_${userId}`, JSON.stringify(config));
-    }
-  } catch (err) {
-    console.error('Error saving column config:', err);
-  }
 };

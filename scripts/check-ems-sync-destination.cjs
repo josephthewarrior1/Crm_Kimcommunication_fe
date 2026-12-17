@@ -13,7 +13,10 @@ const text = node => node == null || typeof node === 'boolean' ? '' : typeof nod
 function mount({ savedDestination = null, failPreview = false, failSync = false, failRefresh = false, mismatch = false, previewOverride } = {}) {
   let index = 0, tree, closed = 0, refreshed = 0;
   const state = [], calls = [], messages = [];
-  const hookReact = { ...React, useState(initial) {
+  const hookReact = { ...React,
+    useRef: current => hookReact.useState({ current })[0],
+    useCallback: fn => fn, useEffect: fn => fn(),
+    useState(initial) {
     const cursor = index++;
     if (!(cursor in state)) state[cursor] = typeof initial === 'function' ? initial() : initial;
     return [state[cursor], value => { state[cursor] = typeof value === 'function' ? value(state[cursor]) : value; }];
@@ -27,9 +30,14 @@ function mount({ savedDestination = null, failPreview = false, failSync = false,
   const service = {
     async setEventSyncDestination(id, destination) { calls.push({ name: 'saveDestination', id, destination }); preview.destination = destination; return { ...event, syncDestination: destination }; },
     async previewEmsParticipants(id) { calls.push({ name: 'preview', id }); if (failPreview) throw new Error('Fixture preview unavailable'); return mismatch ? {...preview, destination: savedDestination === 'company' ? 'participant' : 'company'} : preview; },
-    async syncEmsParticipants(id, body) { calls.push({ name: 'apply', id, body }); if (failSync) throw new Error('Data berubah. Preview ulang.'); return { ...preview, count: 2 }; },
+    async syncEmsParticipants(id, body) { calls.push({ name: 'apply', id, body }); if (failSync) throw Object.assign(new Error('Data berubah. Preview ulang.'), { status: 409 }); return { ...preview, count: 2 }; },
   };
+  const notice = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('lib/utils/emsSyncNotice.ts', 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  }).outputText, notice);
   const modules = {
+    '../../../../lib/utils/emsSyncNotice': notice.exports,
     react: hookReact,
     'lucide-react': { Loader2: props => React.createElement('span', props) },
     '../../../../lib/services/crmService': { crmService: service },
@@ -38,7 +46,7 @@ function mount({ savedDestination = null, failPreview = false, failSync = false,
     '../../../../components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle', 'DialogDescription'].map(name => [name, ({ children }) => React.createElement('div', null, children)])),
     sonner: { toast: Object.fromEntries(['success', 'warning'].map(kind => [kind, message => messages.push({ kind, message })])) },
   };
-  const sandbox = { exports: {}, console, Error, require(name) { assert(name in modules, name); return modules[name]; } };
+  const sandbox = { exports: {}, console, Error, AbortController, require(name) { assert(name in modules, name); return modules[name]; } };
   const source = fs.readFileSync('app/dashboard/events/components/EmsSyncDialog.tsx', 'utf8');
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText + '\nexports.SyncContent = SyncContent;', sandbox);
   const props = { isOpen: true, event, onClose: () => closed++, onDestinationSaved(updated) { calls.push({ name: 'savedCallback', destination: updated.syncDestination }); }, async onSynced() { refreshed++; if (failRefresh) throw new Error('Fixture refresh failed'); } };

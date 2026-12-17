@@ -17,6 +17,7 @@ import {
   Database,
   DatabaseImportResult,
   DatabaseExportResponse,
+  EventColumnConfig,
   DatabaseFilterOptionsResponse,
   DatabaseListResponse,
   DatabaseEmail,
@@ -458,7 +459,7 @@ export class CrmService extends ApiService {
       size?: number;
     },
     signal?: AbortSignal
-  ): Promise<{ eventId: number; page: number; size: number; total: number; totalPages: number; items: EventParticipant[] }> {
+  ): Promise<{ eventId: number; page: number; size: number; total: number; totalPages: number; items: EventParticipant[]; columnConfig: EventColumnConfig }> {
     const searchParams = new URLSearchParams();
     if (params?.tab) searchParams.set('tab', params.tab);
     if (params?.pic) searchParams.set('pic', params.pic);
@@ -477,7 +478,7 @@ export class CrmService extends ApiService {
     if (params?.page) searchParams.set('page', String(params.page));
     if (params?.size) searchParams.set('size', String(params.size));
     const query = searchParams.toString();
-    return this.get<{ eventId: number; page: number; size: number; total: number; totalPages: number; items: EventParticipant[] }>(
+    return this.get<{ eventId: number; page: number; size: number; total: number; totalPages: number; items: EventParticipant[]; columnConfig: EventColumnConfig }>(
       `/api/events/${eventId}/participants${query ? `?${query}` : ''}`, { signal }
     );
   }
@@ -1163,6 +1164,14 @@ export class CrmService extends ApiService {
 
   async updateUserPassword(id: number, password: string): Promise<AppUser> {
     return this.put<AppUser>(`/api/users/${id}/password`, { password });
+  }
+
+  getEventColumns(id: number, eventId?: number) {
+    return this.get<EventColumnConfig>(`/api/users/${id}/event-columns${eventId ? `?eventId=${eventId}` : ''}`);
+  }
+
+  saveEventColumns(id: number, config: EventColumnConfig, eventId?: number) {
+    return this.put<EventColumnConfig>(`/api/users/${id}/event-columns${eventId ? `?eventId=${eventId}` : ''}`, config);
   }
 
   async updateUserAllowedEvents(id: number, eventIds: number[]): Promise<AppUser> {

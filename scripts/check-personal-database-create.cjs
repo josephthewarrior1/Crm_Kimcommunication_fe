@@ -48,11 +48,10 @@ async function mount({ branchValid = true, emailFailure = false, initialDestinat
   };
   const company = { id: 7, name: 'Example Company' };
   const service = { getCompaniesList: async () => { companyReads.push('getCompaniesList'); return { items: [company] }; } };
-  for (const operation of ['createCompany', 'createDatabase', 'addDatabaseEmail']) {
+  for (const operation of ['createCompany', 'createDatabase']) {
     service[operation] = async (...args) => {
       calls.push({ operation, args });
       if (operation === 'createDatabase' && args[0].databaseDestination === 'participant' && emailFailure) throw new Error('Email save failed in fixture');
-      if (operation === 'addDatabaseEmail' && emailFailure) throw new Error('Email save failed in fixture');
       return { id: operation === 'createCompany' ? 100 : 41 };
     };
   }
@@ -64,6 +63,7 @@ async function mount({ branchValid = true, emailFailure = false, initialDestinat
     '../../../../lib/context/AuthContext': { useAuth: () => ({ user: null }) },
     sonner: { toast: Object.fromEntries(['error', 'warning', 'success'].map(kind => [kind, message => messages.push({ kind, message })])) },
     '../utils/phoneHelper': phone,
+    '../utils/emailInput': compile('app/dashboard/database/utils/emailInput.ts', () => category),
     '../utils/emailCategory': category,
     './CompanyBranchSelect': { CompanyBranchSelect() {}, useCompanyBranches: companyId => { branchKeys.push(companyId); return { valid: branchValid }; } },
   };
@@ -214,7 +214,7 @@ async function mount({ branchValid = true, emailFailure = false, initialDestinat
     for (const [placeholder, value] of inputs) await invalid.change(placeholder, value);
     await invalid.submit();
     assert.equal(invalid.calls.length, 0);
-    assert(invalid.messages.some(message => message.kind === 'error' && message.message.includes('format email')));
+    assert(invalid.messages.some(message => message.kind === 'error' && /format email/i.test(message.message)));
   }
 
   const corporate = await mount();
@@ -233,7 +233,11 @@ async function mount({ branchValid = true, emailFailure = false, initialDestinat
   assert.equal(corporate.calls.length, 0, 'Corporate contacts still require an explicitly selected salutation');
   await corporate.salutation('Mr');
   await corporate.submit();
-  assert.deepEqual(corporate.calls.map(call => call.operation), ['createDatabase', 'addDatabaseEmail', 'addDatabaseEmail']);
+  assert.deepEqual(corporate.calls.map(call => call.operation), ['createDatabase']);
+  assert.deepEqual(plain(corporate.calls[0].args[0].emails), [
+    { email: 'alex@example.test', emailType: 'company', isCorporate: true, isPrimary: true, isVerified: true },
+    { email: 'alex@gmail.com', emailType: 'personal', isCorporate: false, isPrimary: false, isVerified: true },
+  ], 'Both addresses must be saved in the same transaction');
   assert.equal(corporate.calls[0].args[1], 7);
   assert.equal(corporate.calls[0].args[0].positionLevel, 'unknown', 'Unknown is accepted as before');
   assert.equal(corporate.calls[0].args[0].salutation, 'Mr');
@@ -245,7 +249,7 @@ async function mount({ branchValid = true, emailFailure = false, initialDestinat
   await companyGmail.change('e.g. name@company.com', 'alex@gmail.com');
   await companyGmail.submit();
   assert.equal(companyGmail.calls.length, 0);
-  assert(companyGmail.messages.some(message => message.kind === 'error' && message.message.includes('Email pribadi masuk melalui Database Peserta')));
+  assert(companyGmail.messages.some(message => message.kind === 'error' && message.message.includes('Company Email wajib memakai domain perusahaan/institusi')));
 
   const separateParticipant = await mount({ initialDestination: 'participant', branchValid: false });
   await separateParticipant.change('e.g. John', 'Alex');

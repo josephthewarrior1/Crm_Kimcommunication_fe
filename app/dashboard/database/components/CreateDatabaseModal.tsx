@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { X, Loader2, AlertCircle, CheckCircle, Search } from 'lucide-react';
 import { Company } from '../../../../lib/types';
 import { crmService } from '../../../../lib/services/crmService';
-import { auditLogService } from '../../../../lib/services/auditLogService';
-import { useAuth } from '../../../../lib/context/AuthContext';
 import { toast } from 'sonner';
 import { normalizePhone, normalizePhoneList } from '../utils/phoneHelper';
 import { isValidContactPhone } from '../utils/emailCategory';
@@ -40,7 +38,6 @@ export const CreateDatabaseModal: React.FC<CreateDatabaseModalProps> = ({
   companies,
   onCreated
 }) => {
-  const { user } = useAuth();
   const [destination, setDestination] = useState<'company' | 'participant'>(initialDestination);
   const [institutionName, setInstitutionName] = useState('');
   const [participantCategory, setParticipantCategory] = useState('');
@@ -198,7 +195,7 @@ export const CreateDatabaseModal: React.FC<CreateDatabaseModalProps> = ({
         }
       }
 
-      const createdDatabase = await crmService.createDatabase(
+      await crmService.createDatabase(
         {
           databaseDestination: destination,
           institutionName: institutionName.trim(),
@@ -228,21 +225,6 @@ export const CreateDatabaseModal: React.FC<CreateDatabaseModalProps> = ({
         resolvedCompanyId,
         !isPersonalProfile && !isCreatingNewCompany && selectedBranchId ? Number(selectedBranchId) : null
       );
-
-      // Record audit log
-      if (user) {
-        auditLogService.recordLog({
-          userId: user.id,
-          username: user.username,
-          userFullName: user.fullName,
-          userRole: user.roles?.[0] || 'USER',
-          module: 'DATABASE',
-          actionType: 'CREATE',
-          targetId: createdDatabase.id,
-          targetName: `${firstName.trim()} ${lastName.trim()}`,
-          description: `Menambahkan kontak database baru '${firstName.trim()} ${lastName.trim()}' (Jabatan: ${jobTitle.trim() || '-'}).`
-        });
-      }
 
       toast.success(isPersonalProfile ? 'Profil peserta berhasil disimpan.' : 'Database created successfully!');
       onCreated();

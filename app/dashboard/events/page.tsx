@@ -40,7 +40,7 @@ import { ManageUserColumnsModal } from '../users/components/ManageUserColumnsMod
 import { extractPicFromNotes, getEventPackageBadge, setPreEventApprovalStatus, isEmsApprovalEvent } from './utils/notesHelper';
 import { getStatusBadgeStyle, getConfirmationStatusBadgeStyle } from './utils/statusHelper';
 import { checkDatabaseCompleteness } from '../database/utils/validationHelper';
-import { getEventColumnConfig } from './utils/columnConfigHelper';
+import { DEFAULT_COLUMN_CONFIG } from './utils/columnConfigHelper';
 
 const EVENT_TABS = ['request', 'pre_event', 'declined', 'reminder', 'reminder_dday'] as const;
 type EventTab = typeof EVENT_TABS[number];
@@ -238,9 +238,6 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const [submittingParticipantUpdate, setSubmittingParticipantUpdate] = useState(false);
   const [isTakeoutModalOpen, setIsTakeoutModalOpen] = useState(false);
   const [selectedTakeoutDatabase, setSelectedTakeoutDatabase] = useState<Database | null>(null);
-  const [isManageColumnsModalOpen, setIsManageColumnsModalOpen] = useState(false);
-
-  const columnConfig = getEventColumnConfig(user?.id, selectedEvent?.id);
 
   // Form inputs for Event creation
   const [name, setName] = useState('');
@@ -388,6 +385,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
     signal => crmService.getEventStatistics(eventId!, statisticsQuery, signal), '');
   const filterOptions = useEventLookup(session, statisticsKey, participantRevision,
     signal => crmService.getEventParticipantFilterOptions(eventId!, statisticsQuery, signal), '');
+  const columnConfig = table.data?.columnConfig ?? DEFAULT_COLUMN_CONFIG;
   const participants = React.useMemo(() => [...(table.data?.items || [])].sort((a, b) => a.id - b.id), [table.data]);
   const [selectedParticipantIds, setSelectedParticipantIds] = useParticipantSelection(tableKey, table.data?.items);
   const participantsTotal = table.data?.total || 0;
