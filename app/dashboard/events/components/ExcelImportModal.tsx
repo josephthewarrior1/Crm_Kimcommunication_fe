@@ -10,7 +10,8 @@ import {
   CheckCircle2,
   Search
 } from 'lucide-react';
-import { EventParticipantsImportValidationResponse } from '../../../../lib/types';
+import type { EventParticipantsImportResult } from '../../../../lib/types';
+import { checkEventImportResult, eventImportPreview, type ImportPreview, type PreviewTab } from '../utils/eventImportPreview';
 import { crmService } from '../../../../lib/services/crmService';
 import { toast } from 'sonner';
 
@@ -25,38 +26,8 @@ interface ExcelImportModalProps {
   isImportingParticipants: boolean;
   importParticipantsProgress: number;
   activeTab: string;
-  onImport: (destination: 'company' | 'participant') => void | Promise<void>;
+  onImport: (destination: 'company' | 'participant', previewKey: string) => Promise<EventParticipantsImportResult>;
   onDownloadTemplate: (destination: 'company' | 'participant') => void;
-}
-
-type RowStatus = 'NEW' | 'DUPLICATE' | 'INCOMPLETE' | 'CONFLICT';
-type PreviewTab = 'ALL' | 'ISSUES' | 'CONFLICT' | 'DUPLICATE' | 'NEW';
-
-interface PreviewRow {
-  rowNum: number;
-  companyName: string;
-  firstName: string;
-  lastName: string;
-  jobTitle: string;
-  email: string;
-  mobilePhone: string;
-  status: RowStatus;
-  existingContact: boolean;
-  message: string;
-  warnings: string[];
-  missingFields: string[];
-  isIssue: boolean;
-}
-
-interface ImportPreview {
-  destination: 'company' | 'participant';
-  totalRows: number;
-  newCount: number;
-  duplicateCount: number;
-  incompleteCount: number;
-  conflictCount: number;
-  issuesCount: number;
-  rows: PreviewRow[];
 }
 
 export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
@@ -84,6 +55,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [previewError, setPreviewError] = useState('');
   const [saveError, setSaveError] = useState('');
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const [completed, setCompleted] = useState(false);
   const pending = useRef(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('ALL');
   const [visibleRows, setVisibleRows] = useState(50);
@@ -105,6 +77,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setPreviewError('');
     setSaveError('');
     setSaveUnconfirmed(false);
+    setCompleted(false);
     selectPreviewTab('ALL');
     setSearchQuery('');
     if (fileInputRef.current) {
@@ -123,9 +96,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     return importPreview.rows.filter((row) => {
       if (previewTab === 'ISSUES' && !row.isIssue) return false;
-      if (previewTab === 'CONFLICT' && row.status !== 'CONFLICT') return false;
-      if (previewTab === 'DUPLICATE' && row.status !== 'DUPLICATE') return false;
-      if (previewTab === 'NEW' && row.status !== 'NEW') return false;
+      if (previewTab === 'CONFLICT' && row.status !== 'conflict') return false;
+      if (previewTab === 'DUPLICATE' && row.status !== 'duplicate') return false;
+      if (previewTab === 'NEW' && row.status !== 'valid') return false;
+      if (previewTab === 'INCOMPLETE' && !row.incomplete) return false;
+      if (previewTab === 'ADJUSTED' && !row.adjusted) return false;
 
       if (searchQuery.trim()) {
         const query = searchQuery.trim().toLowerCase();
@@ -167,6 +142,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     pending.current = true;
     setPreviewError('');
+    setSaveError('');
     setLoadingPreview(true);
     setPreviewProgress(0);
     setPreviewPhase('Membaca file Excel...');
@@ -192,100 +168,23 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         throw new Error('Event belum dipilih.');
       }
 
-      const validationResult: EventParticipantsImportValidationResponse = await crmService.validateEventParticipantsImport(
+      const validationResult = await crmService.validateEventParticipantsImport(
         eventId,
         importParticipantsFile,
         destination,
         activeTab
       );
-      if (!validationResult || !Array.isArray(validationResult.rows) ||
-          validationResult.summary?.totalRows !== validationResult.rows.length ||
-          validationResult.rows.some(row => !['valid', 'duplicate', 'error', 'conflict'].includes(row.status))) {
-        throw new Error('Hasil preview belum lengkap. Belum ada peserta yang ditambahkan. Coba Preview Excel lagi.');
-      }
-      if (validationResult.destination !== destination || (validationResult.eventId != null && validationResult.eventId !== eventId)) {
-        throw new Error('Tujuan preview tidak sesuai. Muat ulang preview sebelum import.');
-      }
-      if (!validationResult.rows.length) throw new Error('Tidak ada baris peserta di lembar pertama Excel. Periksa file yang dipilih.');
-
-      let newCount = 0;
-      let duplicateCount = 0;
-      let incompleteCount = 0;
-      let conflictCount = 0;
-
-      const previewRows: PreviewRow[] = validationResult.rows.map((row) => {
-        let status: RowStatus = 'NEW';
-        if (row.status === 'conflict') {
-          status = 'CONFLICT';
-          conflictCount++;
-        } else if (row.status === 'error') {
-          status = 'INCOMPLETE';
-          incompleteCount++;
-        } else if (row.status === 'duplicate') {
-          status = 'DUPLICATE';
-          duplicateCount++;
-        } else {
-          newCount++;
-        }
-
-        const existingContact = row.existingDatabaseId != null;
-        const message = status === 'DUPLICATE' && row.existingParticipantId != null
-          ? 'Peserta sudah terdaftar di event ini. Tidak akan ditambahkan dua kali.'
-          : row.issues?.length
-            ? row.issues.join(' ')
-            : existingContact
-              ? 'Kontak sudah ada di database dan akan ditautkan ke event tanpa membuat profil baru.'
-              : status === 'DUPLICATE'
-                ? 'Peserta muncul lebih dari sekali di Excel.'
-                : 'Siap diimpor ke event';
-
-        return {
-          rowNum: row.rowNumber,
-          companyName: row.companyName || '-',
-          firstName: row.firstName || '-',
-          lastName: row.lastName || '-',
-          jobTitle: row.jobTitle || '-',
-          email: [row.companyEmail, row.personalEmail].filter(Boolean).join(', ') || '-',
-          mobilePhone: row.mobilePhone || '-',
-          status,
-          existingContact,
-          message,
-          warnings: row.warnings || [],
-          missingFields: row.missingFields || [],
-          isIssue: status === 'INCOMPLETE' || status === 'CONFLICT'
-        };
-      });
-
-      clearInterval(ticker);
-      setPreviewProgress(100);
-      setPreviewPhase('Preview siap!');
-      await new Promise((resolve) => setTimeout(resolve, 250));
-
-      const nextPreview: ImportPreview = {
-        destination,
-        totalRows: validationResult.summary?.totalRows ?? previewRows.length,
-        newCount,
-        duplicateCount,
-        incompleteCount,
-        conflictCount,
-        issuesCount: previewRows.filter((row) => row.isIssue).length,
-        rows: previewRows
-      };
-
+      const nextPreview = eventImportPreview(validationResult, eventId, destination, activeTab);
       setImportPreview(nextPreview);
-      if (nextPreview.issuesCount > 0) {
-        selectPreviewTab('ISSUES');
-      } else {
-        selectPreviewTab('ALL');
-      }
+      selectPreviewTab(nextPreview.issuesCount ? 'ISSUES' : 'ALL');
     } catch (err) {
-      clearInterval(ticker);
       const status = (err as { status?: number })?.status;
       const message = (status && (status >= 500 || status === 408)) || err instanceof TypeError
         ? 'CRM belum bisa menampilkan preview. Belum ada peserta yang ditambahkan. Coba Preview Excel lagi.'
         : err instanceof Error ? err.message : 'Preview Excel gagal. Periksa file dan coba lagi.';
       setPreviewError(message);
     } finally {
+      clearInterval(ticker);
       pending.current = false;
       setLoadingPreview(false);
       setPreviewPhase('');
@@ -294,16 +193,22 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   };
 
   const confirmImport = async () => {
-    if (pending.current || isImportingParticipants || saveUnconfirmed || !destination ||
-        !importPreview || importPreview.issuesCount > 0 || destination !== importPreview.destination) return;
+    if (pending.current || isImportingParticipants || saveUnconfirmed || completed || !destination ||
+        !importPreview?.newCount || destination !== importPreview.destination) return;
     pending.current = true;
     setSaveError('');
     try {
-      await onImport(destination);
+      const result = await onImport(destination, importPreview.previewKey);
+      checkEventImportResult(importPreview, result);
+      setCompleted(true);
+      setSearchQuery('');
+      selectPreviewTab(importPreview.issuesCount ? 'ISSUES' : importPreview.duplicateCount ? 'DUPLICATE' : 'ALL');
+      dialogRef.current?.focus({ preventScroll: true });
     } catch (error) {
       const status = (error as { status?: number })?.status;
       const uncertain = !status || status >= 500 || status === 408;
       setSaveUnconfirmed(uncertain);
+      if (status === 409) setImportPreview(null);
       setSaveError(uncertain
         ? 'Hasil impor belum bisa dipastikan. Tutup dialog dan periksa daftar peserta sebelum mengunggah ulang agar data tidak ganda.'
         : error instanceof Error ? error.message : 'Impor gagal. Periksa kembali file Excel.');
@@ -315,7 +220,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const handleClose = () => {
     if (pending.current || loadingPreview || isImportingParticipants) return;
     resetState();
-    onClose(saveUnconfirmed);
+    onClose(saveUnconfirmed || completed);
   };
 
   const currentTabLabel = activeTab === 'pre_event' ? 'Pre-Event' : 'Request';
@@ -347,7 +252,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       >
         <header className="ms-modal-header">
           <h3 id="event-excel-title" className="ms-modal-title">
-            {importPreview ? 'Hasil preview Excel' : 'Impor peserta dari Excel'}
+            {completed ? 'Hasil impor Excel' : importPreview ? 'Hasil preview Excel' : 'Impor peserta dari Excel'}
           </h3>
           {destination && (
             <p className="ms-modal-description">
@@ -418,6 +323,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               </div>
 
               {previewError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{previewError}</p>}
+              {saveError && <p role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{saveError}</p>}
 
               {loadingPreview && (
                 <div role="status" className="space-y-2">
@@ -451,9 +357,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                       ? ' Email pribadi tetap masuk Database Perusahaan dan belum memenuhi syarat email perusahaan untuk Data Bersih.'
                       : destination === 'participant' && ' Database Peserta menerima email pribadi, kampus, atau kantor.'}
                   </li>
-                  <li>Nama dan kolom lainnya boleh dilengkapi setelah import. Jika email dan HP sama-sama kosong, baris ditahan.</li>
+                  <li>Kolom yang belum lengkap bisa diisi setelah impor. Nomor atau email yang salah format diabaikan jika masih ada kontak yang valid.</li>
+                  <li>Baris tanpa kontak valid, identitas yang bertentangan, dan peserta duplikat dilewati. Alasan tiap baris muncul saat preview.</li>
                   <li>Satu orang cukup satu baris. Tulis dua nomor milik orang yang sama dalam satu sel Mobile Phone, dipisah koma (contoh: 081200001111, 081300002222).</li>
-                  <li>Nama lengkap dan perusahaan sama tetapi nomor berbeda tanpa email yang cocok perlu ditinjau. Nomor sama dengan dua nama yang sudah terisi tetapi berbeda juga ditahan.</li>
+                  <li>Periksa nama berbeda dengan nomor sama, atau nama dan perusahaan sama dengan nomor berbeda tanpa email yang cocok.</li>
                   <li>Jika orangnya sama, tambahkan nomor lewat Edit Kontak atau satukan kedua nomor dalam satu baris Excel.</li>
                 </ul>
               </details>
@@ -472,14 +379,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Filter baris Excel">
                 {([
                   ['ALL', 'Semua baris', importPreview.totalRows],
-                  ['ISSUES', 'Perlu dicek', importPreview.issuesCount],
+                  ['NEW', completed ? 'Ditambahkan' : 'Siap masuk', importPreview.newCount],
+                  ['ISSUES', 'Bermasalah', importPreview.issuesCount],
                   ['DUPLICATE', 'Duplikat', importPreview.duplicateCount],
-                  ['NEW', 'Siap masuk', importPreview.newCount],
                 ] as const).map(([tab, label, count]) => (
                   <button key={tab} type="button" aria-pressed={previewTab === tab} onClick={() => selectPreviewTab(tab)}
                     className={`flex flex-wrap items-baseline justify-between gap-1 rounded-md border px-3 py-2 text-left text-xs font-medium ${
-                      previewTab === tab || (tab === 'ISSUES' && previewTab === 'CONFLICT')
-                        ? tab === 'ISSUES' ? 'border-red-400 bg-red-50 text-red-800' : 'border-blue-400 bg-blue-50 text-blue-800'
+                      previewTab === tab
+                        ? tab === 'ISSUES' ? 'border-amber-400 bg-amber-50 text-amber-900' : 'border-blue-400 bg-blue-50 text-blue-800'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}>
                     {label}<span className="text-base font-semibold tabular-nums">{count}</span>
@@ -487,49 +394,44 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 ))}
               </div>
 
-            {importPreview.issuesCount > 0 ? (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-md flex items-start gap-2.5 text-xs text-red-900 shrink-0">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                <div>
-                  <strong>Belum ada peserta yang ditambahkan.</strong> Perbaiki {importPreview.issuesCount} baris sesuai nomor di Excel lalu unggah ulang.
-                  {importPreview.conflictCount > 0 && (
-                    <button type="button" aria-pressed={previewTab === 'CONFLICT'} className="ml-1 font-semibold underline"
-                      onClick={() => selectPreviewTab(previewTab === 'CONFLICT' ? 'ISSUES' : 'CONFLICT')}>
-                      {previewTab === 'CONFLICT' ? 'Semua masalah' : `Lihat konflik email (${importPreview.conflictCount})`}
-                    </button>
-                  )}
-                  <details className="mt-1">
-                    <summary className="cursor-pointer font-medium">Cara mengecek kontak yang sama</summary>
-                    <p className="mt-1">Cocokkan dengan kontak yang sudah tersimpan dan baris lain di file. Jika orangnya sama, gunakan Edit Kontak atau satukan nomor dalam satu sel.</p>
-                  </details>
-                </div>
+            {!saveUnconfirmed && <div role="status" className={`flex items-start gap-2 rounded-lg border p-3 text-sm leading-5 ${
+              !importPreview.newCount ? 'border-amber-200 bg-amber-50 text-amber-950'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+            }`}>
+              {importPreview.newCount > 0
+                ? <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                : <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}
+              <div>
+                <strong>{completed
+                  ? `${importPreview.newCount} peserta ditambahkan ke ${currentTabLabel}.`
+                  : importPreview.newCount
+                    ? `${importPreview.newCount} peserta bisa masuk ke ${currentTabLabel}.`
+                    : 'Tidak ada peserta baru yang bisa diimpor.'}</strong>{' '}
+                {importPreview.skipCount > 0 && <span>
+                  {importPreview.skipCount} baris {completed ? 'dilewati' : 'akan dilewati'}.
+                </span>}
+                {!completed && !busy && <p className="text-xs leading-5">Belum ada peserta yang disimpan.{importPreview.newCount > 0 && ' Profil yang belum lengkap masuk Data Kotor.'}</p>}
               </div>
-            ) : importPreview.duplicateCount > 0 ? (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-md flex items-start gap-2.5 text-xs text-amber-900 shrink-0">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  {importPreview.duplicateCount} baris cocok dengan peserta di event ini atau baris lain di Excel. Setiap peserta hanya didaftarkan sekali.
-                </div>
-              </div>
-            ) : (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-md flex items-start gap-2.5 text-xs text-emerald-900 shrink-0">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold">Semua data siap. </span>
-                  {importPreview.newCount} peserta bisa ditambahkan ke event ini.
-                </div>
-              </div>
-            )}
+            </div>}
 
-            {!importPreview.issuesCount && importPreview.rows.some(row => row.existingContact || row.status === 'DUPLICATE') && (
-              <p className="text-xs leading-5 text-slate-700">
-                Kolom yang terisi di Excel bisa memperbarui profil{destination === 'company' ? ' kontak dan perusahaan' : ' kontak'}, termasuk untuk peserta yang sudah terdaftar.
+            <div className="flex flex-wrap gap-2 text-xs">
+              {([
+                ['ADJUSTED', 'Nilai yang diabaikan', importPreview.adjustedCount],
+                ['INCOMPLETE', 'Profil baru belum lengkap', importPreview.incompleteCount],
+                ['CONFLICT', 'Konflik email di Excel', importPreview.conflictCount],
+              ] as const).map(([tab, label, count]) => count > 0 && (
+                <button key={tab} type="button" aria-pressed={previewTab === tab}
+                  className={`rounded-full border px-3 py-1.5 font-medium ${previewTab === tab
+                    ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+                  onClick={() => { setSearchQuery(''); selectPreviewTab(previewTab === tab ? 'ALL' : tab); }}>
+                  {label} ({count})
+                </button>
+              ))}
+            </div>
+            {!completed && importPreview.rows.some(row => row.existingContact && row.status === 'valid') && (
+              <p className="text-xs leading-5 text-slate-600">
+                Nilai valid di Excel bisa memperbarui profil yang cocok. Kolom kosong dan nilai yang diabaikan tidak menimpa data lama.
               </p>
-            )}
-            {!importPreview.issuesCount && importPreview.rows.some(row => !row.existingContact && row.status === 'NEW' && row.missingFields.length > 0) && (
-              <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                Data belum lengkap tetap boleh masuk {currentTabLabel}. Kontak baru yang belum lengkap masuk Data Kotor.
-              </div>
             )}
 
             <div className="relative shrink-0">
@@ -564,20 +466,26 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                           {row.jobTitle !== '-' && <div className="text-slate-500">{row.jobTitle}</div>}
                         </td>
                         <td className="px-3 py-3 text-slate-700">
-                          {row.isIssue && <strong className="block text-red-700">{row.status === 'CONFLICT' ? 'Konflik email' : 'Perlu perbaikan'}</strong>}
+                          <strong className={row.isIssue ? 'text-amber-800' : row.status === 'duplicate' ? 'text-slate-600' : 'text-emerald-800'}>
+                            {row.isIssue ? row.status === 'conflict' ? 'Dilewati · Konflik email' : 'Dilewati'
+                              : row.status === 'duplicate' ? 'Dilewati · Duplikat'
+                              : completed ? 'Ditambahkan' : 'Siap masuk'}
+                          </strong>
                           <p>{row.message}</p>
-                          {row.warnings.map(warning => <p key={warning} className="mt-1 text-amber-800">{warning}</p>)}
-                          {!row.isIssue && row.missingFields.length > 0 && (
-                            <p className="mt-1 text-amber-800">
-                              <strong>{row.status === 'NEW' && !row.existingContact ? 'Belum lengkap — boleh import.' : 'Kelengkapan Excel.'}</strong>{' '}
-                              Belum diisi: {row.missingFields.join(', ')}.
-                            </p>
+                          {row.status !== 'duplicate' && row.warnings.map(warning => <p key={warning} className="mt-1 text-amber-800">{warning}</p>)}
+                          {row.status === 'valid' && row.missingFields.length > 0 && (
+                            <details className="mt-1 text-xs text-slate-600">
+                              <summary className="cursor-pointer text-amber-800">
+                                {row.incomplete ? 'Profil baru belum lengkap' : 'Kolom belum lengkap di Excel'} ({row.missingFields.length})
+                              </summary>
+                              <p className="mt-1">{row.missingFields.join(', ')}.</p>
+                            </details>
                           )}
                         </td>
                         <td className="px-3 py-3 text-slate-600">
                           {row.email !== '-' && <div>{row.email}</div>}
                           {row.mobilePhone !== '-' && <div>{row.mobilePhone}</div>}
-                          {row.email === '-' && row.mobilePhone === '-' && 'Kontak kosong'}
+                          {row.email === '-' && row.mobilePhone === '-' && 'Tidak ada kontak valid'}
                         </td>
                       </tr>
                     ))}
@@ -617,7 +525,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             </div>
             <div className="ms-modal-footer">
               {saveError && <p role="alert" className="max-h-24 w-full overflow-y-auto text-sm text-red-800">{saveError}</p>}
-              {!saveUnconfirmed && <button
+              {!completed && !saveUnconfirmed && <button
                 type="button"
                 onClick={resetState}
                 className="ms-modal-secondary mr-auto"
@@ -632,16 +540,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   className="ms-modal-secondary px-4 py-2 hover:bg-slate-100 text-slate-600 text-sm font-medium rounded-md transition-all"
                   disabled={isImportingParticipants}
                 >
-                  {saveUnconfirmed ? 'Tutup' : 'Batal'}
+                  {completed ? 'Selesai' : saveUnconfirmed ? 'Tutup' : 'Batal'}
                 </button>
-                {!saveUnconfirmed && <button
+                {!completed && !saveUnconfirmed && <button
                   type="button"
                   onClick={confirmImport}
-                  disabled={isImportingParticipants || importPreview.issuesCount > 0 || !destination || destination !== importPreview.destination}
+                  disabled={isImportingParticipants || importPreview.newCount === 0 || !destination || destination !== importPreview.destination}
                   className="ms-modal-primary disabled:opacity-50"
                 >
                   {isImportingParticipants ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  Mulai Import
+                  {isImportingParticipants ? 'Mengimpor…' : importPreview.newCount ? `Impor ${importPreview.newCount} peserta` : 'Tidak ada peserta baru'}
                 </button>}
               </div>
             </div>

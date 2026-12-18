@@ -473,11 +473,13 @@ export interface EventParticipantsImportValidationRow {
   existingDatabaseId?: number | null;
   existingParticipantId?: number | null;
   issues: string[];
+  ignoredInvalidValues?: boolean;
   warnings?: string[];
   missingFields?: string[];
 }
 
 export interface EventParticipantsImportValidationResponse {
+  previewKey: string;
   destination: 'company' | 'participant';
   eventId: number;
   eventName: string;
@@ -492,6 +494,19 @@ export interface EventParticipantsImportValidationResponse {
     totalRows: number;
   };
   rows: EventParticipantsImportValidationRow[];
+}
+
+export interface EventParticipantsImportResult {
+  message: string;
+  eventId: number;
+  eventName: string;
+  destination: 'company' | 'participant';
+  addedParticipants: number;
+  skippedParticipants: number;
+  skippedRows: Pick<EventParticipantsImportValidationRow, 'rowNumber' | 'status' | 'issues'>[];
+  createdContacts: number;
+  updatedContacts: number;
+  totalRows: number;
 }
 
 export interface EventParticipantActivity {

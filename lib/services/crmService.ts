@@ -34,6 +34,7 @@ import {
   EventParticipantFilterOptions,
   EventParticipantActivity,
   EventParticipantsExportResponse,
+  EventParticipantsImportResult,
   EventParticipantsImportValidationResponse,
   EventParticipantStatisticsResponse,
   RemovalRequest,
@@ -573,31 +574,15 @@ export class CrmService extends ApiService {
     eventId: number,
     file: File,
     destination: 'company' | 'participant',
-    tab?: string
-  ): Promise<{
-    message: string;
-    eventId: number;
-    eventName: string;
-    addedParticipants: number;
-    skippedParticipants: number;
-    createdContacts: number;
-    updatedContacts: number;
-    totalRows: number;
-  }> {
+    tab: string,
+    previewKey: string
+  ): Promise<EventParticipantsImportResult> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('destination', destination);
+    formData.append('previewKey', previewKey);
     if (tab) formData.append('tab', tab);
-    return this.postFormData<{
-      message: string;
-      eventId: number;
-      eventName: string;
-      addedParticipants: number;
-      skippedParticipants: number;
-      createdContacts: number;
-      updatedContacts: number;
-      totalRows: number;
-    }>(`/api/events/${eventId}/participants/import`, formData);
+    return this.postFormData<EventParticipantsImportResult>(`/api/events/${eventId}/participants/import`, formData);
   }
 
   async getEventParticipantsSummaryByPic(

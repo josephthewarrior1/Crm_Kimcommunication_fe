@@ -883,11 +883,9 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
     toast.success('Template Excel berhasil diunduh!');
   };
 
-  const handleImportParticipantsExcel = async (destination: 'company' | 'participant') => {
-    if (!importParticipantsFile || !selectedEvent) return;
-    if (!selectedEvent.syncDestination || destination !== selectedEvent.syncDestination) {
-      toast.error('Tujuan import harus mengikuti jenis event. Buka Edit Event untuk memeriksanya.');
-      return;
+  const handleImportParticipantsExcel = async (destination: 'company' | 'participant', previewKey: string) => {
+    if (!importParticipantsFile || !selectedEvent || destination !== selectedEvent.syncDestination) {
+      throw Object.assign(new Error('File atau jenis event berubah. Preview ulang sebelum impor.'), { status: 409 });
     }
     setIsImportingParticipants(true);
 
@@ -897,16 +895,14 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
         selectedEvent.id,
         importParticipantsFile,
         destination,
-        activeTab
+        activeTab,
+        previewKey
       );
-      if (result?.eventId !== selectedEvent.id || !Number.isInteger(result.addedParticipants)) {
+      if (result?.eventId !== selectedEvent.id || result.destination !== destination) {
         throw new Error('CRM belum mengonfirmasi hasil impor.');
       }
       setImportParticipantsProgress(100);
-      toast.success(`Impor selesai! Ditambahkan: ${result.addedParticipants}. Sudah ada/skip: ${result.skippedParticipants}. Total dibaca: ${result.totalRows}.`);
-      setIsImportParticipantsModalOpen(false);
-      setImportParticipantsFile(null);
-      loadData();
+      return result;
     } finally {
       setIsImportingParticipants(false);
       setImportParticipantsProgress(0);
