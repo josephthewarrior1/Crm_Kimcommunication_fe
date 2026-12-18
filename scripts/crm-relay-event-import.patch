@@ -1,0 +1,13 @@
+--- a/loopback-relay-sync-deadline.cjs
++++ b/loopback-relay-sync-deadline.cjs
+@@ -29,5 +29,9 @@
+ targets['crm-live'] = {
+   ...targets.crm, host: 'move-live-crm',
+-  timeout: (path, method) => method === 'POST' && /^\/api\/events\/[1-9]\d*\/sync-ems(?:\/preview)?$/.test(path) ? 28_000 : 8_000,
++  timeout: (path, method) => {
++    if (method !== 'POST') return 8_000;
++    if (/^\/api\/events\/[1-9]\d*\/participants\/import(?:\/validate)?$/.test(path)) return 42_000;
++    return /^\/api\/events\/[1-9]\d*\/sync-ems(?:\/preview)?$/.test(path) ? 28_000 : 8_000;
++  },
+ };
+ targets['iam-live-ems'] = targets['iam-live'];

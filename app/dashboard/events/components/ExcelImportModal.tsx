@@ -18,14 +18,14 @@ interface ExcelImportModalProps {
   eventDestination?: 'company' | 'participant';
   onConfigureEvent?: () => void;
   isOpen: boolean;
-  onClose: () => void;
+  onClose: (refreshParticipants?: boolean) => void;
   eventId?: number;
   importParticipantsFile: File | null;
   setImportParticipantsFile: (file: File | null) => void;
   isImportingParticipants: boolean;
   importParticipantsProgress: number;
   activeTab: string;
-  onImport: (destination: 'company' | 'participant') => void;
+  onImport: (destination: 'company' | 'participant') => void | Promise<void>;
   onDownloadTemplate: (destination: 'company' | 'participant') => void;
 }
 
@@ -41,6 +41,7 @@ interface PreviewRow {
   email: string;
   mobilePhone: string;
   status: RowStatus;
+  existingContact: boolean;
   message: string;
   warnings: string[];
   missingFields: string[];
@@ -74,12 +75,26 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const destination = eventDestination || '';
-  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [preview, setImportPreview] = useState<ImportPreview | null>(null);
+  const importPreview = preview?.destination === destination ? preview : null;
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewPhase, setPreviewPhase] = useState('');
   const [previewProgress, setPreviewProgress] = useState(0);
+  const [previewError, setPreviewError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
+  const pending = useRef(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('ALL');
+  const [visibleRows, setVisibleRows] = useState(50);
   const [searchQuery, setSearchQuery] = useState('');
+  const tableRef = useRef<HTMLDivElement>(null);
+
+  function selectPreviewTab(tab: PreviewTab) {
+    setPreviewTab(tab);
+    setVisibleRows(50);
+    if (tableRef.current) tableRef.current.scrollTop = 0;
+  }
 
   const resetState = () => {
     setImportPreview(null);
@@ -87,7 +102,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setLoadingPreview(false);
     setPreviewPhase('');
     setPreviewProgress(0);
-    setPreviewTab('ALL');
+    setPreviewError('');
+    setSaveError('');
+    setSaveUnconfirmed(false);
+    selectPreviewTab('ALL');
     setSearchQuery('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -95,10 +113,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
-      resetState();
-    }
-  }, [isOpen, eventDestination]);
+    if (!isOpen) return;
+    const target = importPreview || !destination ? dialogRef.current : fileInputRef.current;
+    target?.focus({ preventScroll: true });
+  }, [isOpen, destination, importPreview]);
 
   const filteredRows = useMemo(() => {
     if (!importPreview) return [];
@@ -137,7 +155,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   const handlePreviewExcel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loadingPreview || isImportingParticipants) return;
+    if (pending.current || loadingPreview || isImportingParticipants) return;
     if (!destination) {
       toast.error('Tentukan jenis event melalui Edit Event sebelum import.');
       return;
@@ -147,15 +165,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       return;
     }
 
+    pending.current = true;
+    setPreviewError('');
     setLoadingPreview(true);
     setPreviewProgress(0);
     setPreviewPhase('Membaca file Excel...');
 
     const previewPhases = [
       { pct: 20, label: 'Membaca file Excel...' },
-      { pct: 50, label: 'Mengurai data participant...' },
-      { pct: 75, label: 'Mengecek duplikasi participant event...' },
-      { pct: 90, label: 'Menyiapkan preview import...' }
+      { pct: 50, label: 'Membaca data peserta...' },
+      { pct: 75, label: 'Memeriksa duplikat...' },
+      { pct: 90, label: 'Menunggu hasil pemeriksaan CRM...' }
     ];
 
     let phaseIndex = 0;
@@ -178,14 +198,22 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         destination,
         activeTab
       );
-      if (validationResult.destination !== destination) throw new Error('Tujuan preview tidak sesuai. Muat ulang preview sebelum import.');
+      if (!validationResult || !Array.isArray(validationResult.rows) ||
+          validationResult.summary?.totalRows !== validationResult.rows.length ||
+          validationResult.rows.some(row => !['valid', 'duplicate', 'error', 'conflict'].includes(row.status))) {
+        throw new Error('Hasil preview belum lengkap. Belum ada peserta yang ditambahkan. Coba Preview Excel lagi.');
+      }
+      if (validationResult.destination !== destination || (validationResult.eventId != null && validationResult.eventId !== eventId)) {
+        throw new Error('Tujuan preview tidak sesuai. Muat ulang preview sebelum import.');
+      }
+      if (!validationResult.rows.length) throw new Error('Tidak ada baris peserta di lembar pertama Excel. Periksa file yang dipilih.');
 
       let newCount = 0;
       let duplicateCount = 0;
       let incompleteCount = 0;
       let conflictCount = 0;
 
-      const previewRows: PreviewRow[] = (validationResult.rows || []).map((row) => {
+      const previewRows: PreviewRow[] = validationResult.rows.map((row) => {
         let status: RowStatus = 'NEW';
         if (row.status === 'conflict') {
           status = 'CONFLICT';
@@ -193,20 +221,23 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         } else if (row.status === 'error') {
           status = 'INCOMPLETE';
           incompleteCount++;
-        } else if (row.status === 'duplicate' || row.existingDatabaseId) {
+        } else if (row.status === 'duplicate') {
           status = 'DUPLICATE';
           duplicateCount++;
         } else {
           newCount++;
         }
 
-        const message = row.issues?.length
-          ? row.issues.join(', ')
-          : status === 'DUPLICATE'
-          ? row.existingParticipantId
-            ? 'Participant sudah ada di event ini'
-            : 'Kontak sudah ada di database; akan ditautkan ke event'
-          : 'Siap diimport ke event';
+        const existingContact = row.existingDatabaseId != null;
+        const message = status === 'DUPLICATE' && row.existingParticipantId != null
+          ? 'Peserta sudah terdaftar di event ini. Tidak akan ditambahkan dua kali.'
+          : row.issues?.length
+            ? row.issues.join(' ')
+            : existingContact
+              ? 'Kontak sudah ada di database dan akan ditautkan ke event tanpa membuat profil baru.'
+              : status === 'DUPLICATE'
+                ? 'Peserta muncul lebih dari sekali di Excel.'
+                : 'Siap diimpor ke event';
 
         return {
           rowNum: row.rowNumber,
@@ -214,9 +245,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           firstName: row.firstName || '-',
           lastName: row.lastName || '-',
           jobTitle: row.jobTitle || '-',
-          email: row.companyEmail || row.personalEmail || '-',
+          email: [row.companyEmail, row.personalEmail].filter(Boolean).join(', ') || '-',
           mobilePhone: row.mobilePhone || '-',
           status,
+          existingContact,
           message,
           warnings: row.warnings || [],
           missingFields: row.missingFields || [],
@@ -242,271 +274,241 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
       setImportPreview(nextPreview);
       if (nextPreview.issuesCount > 0) {
-        setPreviewTab('ISSUES');
-        toast.warning(`Ditemukan ${nextPreview.issuesCount} baris data bermasalah yang harus diperbaiki.`);
+        selectPreviewTab('ISSUES');
       } else {
-        setPreviewTab('ALL');
-        toast.success('File Excel berhasil diurai! Silakan review sebelum import.');
+        selectPreviewTab('ALL');
       }
-    } catch (err: any) {
+    } catch (err) {
       clearInterval(ticker);
-      setPreviewProgress(0);
-      toast.error(err.message || 'Gagal memproses file Excel.');
+      const status = (err as { status?: number })?.status;
+      const message = (status && (status >= 500 || status === 408)) || err instanceof TypeError
+        ? 'CRM belum bisa menampilkan preview. Belum ada peserta yang ditambahkan. Coba Preview Excel lagi.'
+        : err instanceof Error ? err.message : 'Preview Excel gagal. Periksa file dan coba lagi.';
+      setPreviewError(message);
     } finally {
+      pending.current = false;
       setLoadingPreview(false);
       setPreviewPhase('');
       setPreviewProgress(0);
     }
   };
 
+  const confirmImport = async () => {
+    if (pending.current || isImportingParticipants || saveUnconfirmed || !destination ||
+        !importPreview || importPreview.issuesCount > 0 || destination !== importPreview.destination) return;
+    pending.current = true;
+    setSaveError('');
+    try {
+      await onImport(destination);
+    } catch (error) {
+      const status = (error as { status?: number })?.status;
+      const uncertain = !status || status >= 500 || status === 408;
+      setSaveUnconfirmed(uncertain);
+      setSaveError(uncertain
+        ? 'Hasil impor belum bisa dipastikan. Tutup dialog dan periksa daftar peserta sebelum mengunggah ulang agar data tidak ganda.'
+        : error instanceof Error ? error.message : 'Impor gagal. Periksa kembali file Excel.');
+    } finally {
+      pending.current = false;
+    }
+  };
+
   const handleClose = () => {
-    if (loadingPreview || isImportingParticipants) return;
+    if (pending.current || loadingPreview || isImportingParticipants) return;
     resetState();
-    onClose();
+    onClose(saveUnconfirmed);
   };
 
   const currentTabLabel = activeTab === 'pre_event' ? 'Pre-Event' : 'Request';
+  const busy = loadingPreview || isImportingParticipants;
 
   return (
-    <div className="ms-modal-overlay">
-      <div className={`ms-modal w-full ${importPreview ? 'max-w-4xl' : 'max-w-lg'}`}>
-        <button
-          onClick={handleClose}
-          className="ms-modal-close z-20"
-          aria-label="Tutup import peserta"
-          disabled={loadingPreview || isImportingParticipants}
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        <div className="border-b border-slate-200 px-5 pb-4 pt-5 pr-14">
-          <p className="text-sm font-semibold text-slate-700">Jenis data event: {destination === 'company' ? 'Korporat' : destination === 'participant' ? 'Peserta / Publik' : 'Belum ditentukan'}</p>
-          {destination ? <p className="mt-1 text-xs text-slate-600">Import mengikuti event ini → {destination === 'company' ? 'Database Perusahaan' : 'Database Peserta'}.</p> : (
-            <div role="alert" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Tentukan jenis event melalui Edit Event sebelum import.
-              {onConfigureEvent && <button type="button" onClick={onConfigureEvent} className="mt-2 block font-semibold underline">Atur jenis event</button>}
-            </div>
+    <div className="ms-modal-overlay" onKeyDown={event => {
+      if (event.key === 'Escape') handleClose();
+      if (event.key !== 'Tab' || !dialogRef.current) return;
+      const controls = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:enabled, input:enabled, summary'))
+        .filter(el => el.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (!first) { event.preventDefault(); return; }
+      if (event.shiftKey && (event.target === first || event.target === dialogRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && event.target === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="event-excel-title"
+        className={`ms-modal w-full outline-none ${importPreview ? 'max-w-4xl' : 'max-w-lg'}`}
+      >
+        <header className="ms-modal-header">
+          <h3 id="event-excel-title" className="ms-modal-title">
+            {importPreview ? 'Hasil preview Excel' : 'Impor peserta dari Excel'}
+          </h3>
+          {destination && (
+            <p className="ms-modal-description">
+              {destination === 'company' ? 'Database Perusahaan' : 'Database Peserta'}
+              <span className="mx-2 text-slate-400" aria-hidden="true">·</span>
+              {activeTab === 'request' ? 'Data List (Request)' : currentTabLabel}
+            </p>
           )}
-          <p className="mt-2 text-xs leading-5 text-slate-500">
-            Import ke {currentTabLabel} cukup minimal email valid atau nomor HP/WhatsApp. Nama dan kolom lainnya boleh dilengkapi setelah import. Dua nomor milik orang yang sama ditulis dalam satu sel Mobile Phone, dipisah koma (contoh: 081200001111, 081300002222).
-            {destination === 'participant'
-              ? ' Database Peserta menerima email pribadi, kampus, atau kantor.'
-              : destination === 'company'
-              ? ' Kontak tetap masuk Database Perusahaan; email pribadi tidak mengubah tujuan dan belum memenuhi syarat email perusahaan untuk Data Bersih.'
-              : ' Jenis event menentukan tujuan import dan sync.'}
-          </p>
-          <p className="mt-2 text-xs leading-5 text-slate-600">
-            Satu orang cukup satu baris. Nama lengkap dan perusahaan sama tetapi nomor berbeda tanpa email yang cocok perlu ditinjau. Nomor sama dengan dua nama yang sudah terisi tetapi berbeda juga ditahan. Jika orangnya sama, cek profil lama dan tambahkan nomor lewat Edit Kontak, atau satukan kedua nomor dalam satu baris Excel.
-          </p>
-        </div>
+          <button type="button" onClick={handleClose} className="ms-modal-close" aria-label="Tutup impor peserta" disabled={busy}>
+            <X className="w-5 h-5" />
+          </button>
+        </header>
 
         {!importPreview ? (
-          <div className="ms-modal-form">
-            <div className="ms-modal-header pr-14">
-              <div className="inline-flex p-2 bg-[#f0f0fa] text-[#5b5fc7] rounded-md mb-3">
-                <Upload className="w-6 h-6" />
-              </div>
-              <h3 className="ms-modal-title">Import Participants from Excel</h3>
-              <p className="ms-modal-description mt-2">
-                Upload template spreadsheet untuk menambahkan participant ke tab <span className="font-bold text-[#5b5fc7]">{currentTabLabel}</span>.
-                {' '}Cukup minimal email valid atau nomor HP/WhatsApp. Nama dan kolom lainnya boleh dilengkapi setelah import. Jika email dan HP sama-sama kosong, baris ditahan. Dua nomor milik orang yang sama ditulis dalam satu sel Mobile Phone, dipisah koma (contoh: 081200001111, 081300002222).
-              </p>
-              <div className="mt-3">
-                <button
-                  type="button"
-                  onClick={() => { if (destination) onDownloadTemplate(destination); }}
-                  disabled={!destination || loadingPreview || isImportingParticipants}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5b5fc7] hover:text-blue-500 hover:underline disabled:opacity-50"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download Participants Template (.xlsx)
-                </button>
-              </div>
-            </div>
+          <form onSubmit={handlePreviewExcel} className="ms-modal-form">
+            <div className="ms-modal-body space-y-3">
+              {!destination && (
+                <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  Tentukan jenis event melalui Edit Event sebelum import.
+                  {onConfigureEvent && <button type="button" onClick={onConfigureEvent} className="mt-2 block font-semibold underline">Atur jenis event</button>}
+                </div>
+              )}
 
-            <form onSubmit={handlePreviewExcel} className="ms-modal-form">
-              <div className="ms-modal-body space-y-4">
-              <div className="border-2 border-dashed border-slate-200 rounded-md p-6 hover:bg-slate-50 transition-all flex flex-col items-center justify-center gap-2 cursor-pointer relative group">
+              <div className="group relative flex min-h-32 flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-blue-300 bg-blue-50/40 px-3 py-4 text-center transition-colors hover:border-blue-500 hover:bg-blue-50 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-200">
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".xlsx, .xls"
-                  onClick={(e) => {
-                    (e.target as HTMLInputElement).value = '';
-                  }}
+                  accept=".xlsx,.xls"
+                  aria-label="Pilih file Excel peserta"
+                  onClick={(e) => { e.currentTarget.value = ''; }}
                   onChange={(e) => {
-                    if (e.target.files && e.target.files.length > 0) {
-                      setImportParticipantsFile(e.target.files[0]);
+                    const file = e.currentTarget.files?.[0];
+                    if (!file) return;
+                    if (!/\.xlsx?$/i.test(file.name) || file.size === 0) {
+                      setImportParticipantsFile(null);
+                      setPreviewError('Pilih file Excel .xlsx atau .xls yang berisi data peserta.');
+                      e.currentTarget.value = '';
+                      return;
                     }
+                    setPreviewError('');
+                    setImportParticipantsFile(file);
                   }}
-                  className="absolute inset-0 opacity-0 cursor-pointer"
-                  disabled={!destination || loadingPreview}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                  disabled={!destination || busy}
                 />
-                <div className="p-2.5 bg-slate-100 group-hover:bg-blue-50 group-hover:text-[#5b5fc7] text-slate-500 rounded-md transition-all">
-                  <Upload className="w-5 h-5" />
-                </div>
+                <Upload className="h-6 w-6 text-blue-600" aria-hidden="true" />
                 {importParticipantsFile ? (
-                  <div className="text-center z-10">
-                    <p className="text-sm font-bold text-slate-800 break-all">{importParticipantsFile.name}</p>
-                    <p className="text-xs text-slate-500 mb-1.5">{(importParticipantsFile.size / 1024).toFixed(1)} KB</p>
+                  <>
+                    <div className="max-w-full" aria-live="polite">
+                      <p className="break-all text-sm font-semibold text-slate-900">{importParticipantsFile.name}</p>
+                      <p className="text-xs text-slate-600">{(importParticipantsFile.size / 1024).toFixed(1)} KB</p>
+                    </div>
                     <button
                       type="button"
-                      disabled={loadingPreview || isImportingParticipants}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        resetState();
-                      }}
-                      className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1"
+                      disabled={busy || !destination}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="relative inline-flex items-center gap-1 text-sm font-semibold text-blue-700 hover:underline disabled:opacity-50"
                     >
-                      <RefreshCw className="w-3 h-3" /> Ganti File
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Ganti File
                     </button>
-                  </div>
+                  </>
                 ) : (
-                  <div className="text-center">
-                    <p className="text-sm font-semibold text-slate-700">Klik atau tarik file Excel ke sini</p>
-                    <p className="text-xs text-slate-400 mt-0.5">Mendukung format .xlsx dan .xls</p>
+                  <div>
+                    <p className="text-sm font-semibold text-blue-700">Klik atau tarik file Excel ke sini</p>
+                    <p className="mt-1 text-xs text-slate-600">Format .xlsx atau .xls</p>
                   </div>
                 )}
               </div>
 
+              {previewError && <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{previewError}</p>}
+
               {loadingPreview && (
-                <div className="mt-4 space-y-2">
-                  <div className="flex justify-between items-center">
+                <div role="status" className="space-y-2">
+                  <div className="flex justify-between items-center gap-2">
                     <span className="text-xs font-semibold text-slate-600">{previewPhase}</span>
-                    <span className="text-xs font-bold text-[#5b5fc7] tabular-nums">{previewProgress}%</span>
+                    <span className="text-xs font-semibold text-blue-700 tabular-nums">{previewProgress}%</span>
                   </div>
-                  <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#5b5fc7] rounded-full transition-all duration-500 ease-out"
-                      style={{ width: `${previewProgress}%` }}
-                    />
+                  <div className="h-2 rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-blue-600 transition-all duration-500" style={{ width: `${previewProgress}%` }} />
                   </div>
                 </div>
               )}
 
-              {isImportingParticipants && (
-                <div className="mt-4 space-y-2">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-semibold text-slate-600">Mengimpor participant ke event...</span>
-                    <span className="text-xs font-bold text-[#5b5fc7] tabular-nums">{importParticipantsProgress}%</span>
-                  </div>
-                  <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#5b5fc7] rounded-full transition-all duration-500 ease-out"
-                      style={{ width: `${importParticipantsProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
+              <p className="text-sm text-slate-700">Isi minimal satu email valid atau nomor HP/WhatsApp per peserta.</p>
+              <button
+                type="button"
+                onClick={() => { if (destination) onDownloadTemplate(destination); }}
+                disabled={!destination || busy}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Unduh template Excel (.xlsx)
+              </button>
 
-              </div>
-              <div className="ms-modal-footer">
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="ms-modal-secondary px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-md transition-all"
-                  disabled={loadingPreview || isImportingParticipants}
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={loadingPreview || isImportingParticipants || !importParticipantsFile || !destination}
-                  className="ms-modal-primary px-5 py-2 bg-[#5b5fc7] hover:bg-[#4f52b2] active:bg-blue-700 text-white text-sm font-bold rounded-md flex items-center gap-2 transition-all disabled:opacity-50"
-                >
-                  {loadingPreview ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  Preview & Analisis Excel
-                </button>
-              </div>
-            </form>
-          </div>
+              <details className="border-t border-slate-200 pt-3 text-sm text-slate-700">
+                <summary className="cursor-pointer font-medium hover:text-blue-700">Panduan pengisian Excel</summary>
+                <ul className="mt-2 list-disc space-y-2 pl-5 text-[13px] leading-5 text-slate-600">
+                  <li>
+                    Jenis data event: {destination === 'company' ? 'Korporat' : destination === 'participant' ? 'Peserta / Publik' : 'Belum ditentukan'}.
+                    {destination === 'company'
+                      ? ' Email pribadi tetap masuk Database Perusahaan dan belum memenuhi syarat email perusahaan untuk Data Bersih.'
+                      : destination === 'participant' && ' Database Peserta menerima email pribadi, kampus, atau kantor.'}
+                  </li>
+                  <li>Nama dan kolom lainnya boleh dilengkapi setelah import. Jika email dan HP sama-sama kosong, baris ditahan.</li>
+                  <li>Satu orang cukup satu baris. Tulis dua nomor milik orang yang sama dalam satu sel Mobile Phone, dipisah koma (contoh: 081200001111, 081300002222).</li>
+                  <li>Nama lengkap dan perusahaan sama tetapi nomor berbeda tanpa email yang cocok perlu ditinjau. Nomor sama dengan dua nama yang sudah terisi tetapi berbeda juga ditahan.</li>
+                  <li>Jika orangnya sama, tambahkan nomor lewat Edit Kontak atau satukan kedua nomor dalam satu baris Excel.</li>
+                </ul>
+              </details>
+            </div>
+            <div className="ms-modal-footer">
+              <button type="button" onClick={handleClose} className="ms-modal-secondary" disabled={busy}>Batal</button>
+              <button type="submit" disabled={busy || !importParticipantsFile || !destination} className="ms-modal-primary disabled:opacity-50">
+                {loadingPreview && <Loader2 className="h-4 w-4 animate-spin" />}
+                Preview Excel
+              </button>
+            </div>
+          </form>
         ) : (
           <div className="ms-modal-form">
-            <div className="ms-modal-header pr-14">
-              <h3 className="ms-modal-title">Hasil Analisis & Preview Excel</h3>
-              <p className="ms-modal-description mt-2">
-                Review kontak untuk {currentTabLabel}. Minimal email valid atau HP wajib; nama dan kolom lainnya boleh dilengkapi setelah import.
-              </p>
-            </div>
-
             <div className="ms-modal-body space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              <div
-                onClick={() => setPreviewTab('ALL')}
-                className={`p-2.5 rounded-xl text-center cursor-pointer transition-all border ${previewTab === 'ALL' ? 'bg-slate-100 border-slate-400 ring-2 ring-slate-400/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'}`}
-              >
-                <span className="block text-lg font-bold text-slate-900">{importPreview.totalRows}</span>
-                <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block mt-0.5">Total Baris</span>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Filter baris Excel">
+                {([
+                  ['ALL', 'Semua baris', importPreview.totalRows],
+                  ['ISSUES', 'Perlu dicek', importPreview.issuesCount],
+                  ['DUPLICATE', 'Duplikat', importPreview.duplicateCount],
+                  ['NEW', 'Siap masuk', importPreview.newCount],
+                ] as const).map(([tab, label, count]) => (
+                  <button key={tab} type="button" aria-pressed={previewTab === tab} onClick={() => selectPreviewTab(tab)}
+                    className={`flex flex-wrap items-baseline justify-between gap-1 rounded-md border px-3 py-2 text-left text-xs font-medium ${
+                      previewTab === tab || (tab === 'ISSUES' && previewTab === 'CONFLICT')
+                        ? tab === 'ISSUES' ? 'border-red-400 bg-red-50 text-red-800' : 'border-blue-400 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}>
+                    {label}<span className="text-base font-semibold tabular-nums">{count}</span>
+                  </button>
+                ))}
               </div>
-
-              <div
-                onClick={() => setPreviewTab('ISSUES')}
-                className={`p-2.5 rounded-xl text-center cursor-pointer transition-all border ${
-                  importPreview.issuesCount > 0
-                    ? previewTab === 'ISSUES'
-                      ? 'bg-red-100 border-red-500 ring-2 ring-red-500/20'
-                      : 'bg-red-50 border-red-200 hover:bg-red-100/70'
-                    : 'bg-slate-50 border-slate-200 opacity-60'
-                }`}
-              >
-                <span className={`block text-lg font-bold ${importPreview.issuesCount > 0 ? 'text-red-600' : 'text-slate-400'}`}>
-                  {importPreview.issuesCount}
-                </span>
-                <span className={`text-[10px] font-semibold uppercase tracking-wider block mt-0.5 ${importPreview.issuesCount > 0 ? 'text-red-600' : 'text-slate-400'}`}>
-                  Bermasalah / Error
-                </span>
-              </div>
-
-              <div
-                onClick={() => setPreviewTab('CONFLICT')}
-                className={`p-2.5 rounded-xl text-center cursor-pointer transition-all border ${
-                  importPreview.conflictCount > 0
-                    ? previewTab === 'CONFLICT'
-                      ? 'bg-orange-100 border-orange-500 ring-2 ring-orange-500/20'
-                      : 'bg-orange-50 border-orange-200 hover:bg-orange-100/70'
-                    : 'bg-slate-50 border-slate-200 opacity-60'
-                }`}
-              >
-                <span className={`block text-lg font-bold ${importPreview.conflictCount > 0 ? 'text-orange-600' : 'text-slate-400'}`}>
-                  {importPreview.conflictCount}
-                </span>
-                <span className={`text-[10px] font-semibold uppercase tracking-wider block mt-0.5 ${importPreview.conflictCount > 0 ? 'text-orange-600' : 'text-slate-400'}`}>
-                  Konflik
-                </span>
-              </div>
-
-              <div
-                onClick={() => setPreviewTab('DUPLICATE')}
-                className={`p-2.5 rounded-xl text-center cursor-pointer transition-all border ${previewTab === 'DUPLICATE' ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-500/20' : 'bg-amber-50 border-amber-200 hover:bg-amber-100/70'}`}
-              >
-                <span className="block text-lg font-bold text-amber-600">{importPreview.duplicateCount}</span>
-                <span className="text-[10px] font-semibold text-amber-600 uppercase tracking-wider block mt-0.5">Sudah Ada</span>
-              </div>
-
-              <div
-                onClick={() => setPreviewTab('NEW')}
-                className={`p-2.5 rounded-xl text-center cursor-pointer transition-all border ${previewTab === 'NEW' ? 'bg-emerald-100 border-emerald-500 ring-2 ring-emerald-500/20' : 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100/70'}`}
-              >
-                <span className="block text-lg font-bold text-emerald-600">{importPreview.newCount}</span>
-                <span className="text-[10px] font-semibold text-emerald-600 uppercase tracking-wider block mt-0.5">Participant Baru</span>
-              </div>
-            </div>
 
             {importPreview.issuesCount > 0 ? (
               <div className="p-3 bg-red-50 border border-red-200 rounded-md flex items-start gap-2.5 text-xs text-red-900 shrink-0">
                 <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-bold text-red-700">Import Ditolak: </span>
-                  Ditemukan <span className="font-bold underline">{importPreview.issuesCount} baris yang perlu diperbaiki</span>. Periksa email/HP atau konflik identitas pada keterangan baris. Cocokkan dengan kontak yang sudah tersimpan dan baris lain di file. Jika orangnya sama, gunakan Edit Kontak atau satukan nomor dalam satu sel, lalu upload ulang.
+                  <strong>Belum ada peserta yang ditambahkan.</strong> Perbaiki {importPreview.issuesCount} baris sesuai nomor di Excel lalu unggah ulang.
+                  {importPreview.conflictCount > 0 && (
+                    <button type="button" aria-pressed={previewTab === 'CONFLICT'} className="ml-1 font-semibold underline"
+                      onClick={() => selectPreviewTab(previewTab === 'CONFLICT' ? 'ISSUES' : 'CONFLICT')}>
+                      {previewTab === 'CONFLICT' ? 'Semua masalah' : `Lihat konflik email (${importPreview.conflictCount})`}
+                    </button>
+                  )}
+                  <details className="mt-1">
+                    <summary className="cursor-pointer font-medium">Cara mengecek kontak yang sama</summary>
+                    <p className="mt-1">Cocokkan dengan kontak yang sudah tersimpan dan baris lain di file. Jika orangnya sama, gunakan Edit Kontak atau satukan nomor dalam satu sel.</p>
+                  </details>
                 </div>
               </div>
             ) : importPreview.duplicateCount > 0 ? (
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-md flex items-start gap-2.5 text-xs text-amber-900 shrink-0">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <span className="font-bold">Info Duplikasi: </span>
-                  {importPreview.duplicateCount} kontak sudah dikenal. Kontak yang sudah ada di event dilewati; kontak dari database ditautkan ke event tanpa membuat profil baru.
+                  {importPreview.duplicateCount} baris cocok dengan peserta di event ini atau baris lain di Excel. Setiap peserta hanya didaftarkan sekali.
                 </div>
               </div>
             ) : (
@@ -514,14 +516,19 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-bold">Semua data siap. </span>
-                  Sebanyak {importPreview.newCount} participant baru bisa langsung diimport ke event ini.
+                  {importPreview.newCount} peserta bisa ditambahkan ke event ini.
                 </div>
               </div>
             )}
 
-            {importPreview.rows.some(row => !row.isIssue && row.missingFields.length > 0) && (
+            {!importPreview.issuesCount && importPreview.rows.some(row => row.existingContact || row.status === 'DUPLICATE') && (
+              <p className="text-xs leading-5 text-slate-700">
+                Kolom yang terisi di Excel bisa memperbarui profil{destination === 'company' ? ' kontak dan perusahaan' : ' kontak'}, termasuk untuk peserta yang sudah terdaftar.
+              </p>
+            )}
+            {!importPreview.issuesCount && importPreview.rows.some(row => !row.existingContact && row.status === 'NEW' && row.missingFields.length > 0) && (
               <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                Data belum lengkap tetap boleh masuk {currentTabLabel}. Kontak baru yang belum memenuhi kelengkapan database masuk Data Kotor; data kontak yang sudah tersimpan tetap dipertahankan.
+                Data belum lengkap tetap boleh masuk {currentTabLabel}. Kontak baru yang belum lengkap masuk Data Kotor.
               </div>
             )}
 
@@ -529,82 +536,73 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama, company, jabatan, email, HP, atau pesan..."
+                onChange={e => { setSearchQuery(e.target.value); selectPreviewTab(previewTab); }}
+                placeholder="Cari nomor baris, nama, email, HP, atau pesan"
                 aria-label="Cari baris preview import event"
                 className="w-full pl-10 pr-4 py-2.5 rounded-md border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-400 text-sm"
               />
             </div>
 
             <div className="border border-slate-200 rounded-md overflow-hidden min-w-0 bg-white">
-              <div className="overflow-auto max-h-[40vh]">
-                <table className="w-full min-w-[860px] text-left border-collapse text-xs">
-                  <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-                    <tr className="text-slate-500 uppercase font-semibold">
-                      <th className="py-3 px-3 w-14 text-center">No</th>
-                      <th className="py-3 px-3">First Name</th>
-                      <th className="py-3 px-3">Last Name</th>
-                      <th className="py-3 px-3">Company</th>
-                      <th className="py-3 px-3">Job Title</th>
-                      <th className="py-3 px-3">Email</th>
-                      <th className="py-3 px-3">HP / WhatsApp</th>
-                      <th className="py-3 px-3">Keterangan</th>
-                      <th className="py-3 px-3 text-right">Status</th>
+              <div ref={tableRef} className="max-h-[42vh] overflow-auto">
+                <table className="w-full table-fixed text-left text-xs max-sm:block">
+                  <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 max-sm:sr-only">
+                    <tr className="text-slate-600">
+                      <th className="w-16 px-3 py-2.5">Baris</th>
+                      <th className="w-[28%] px-3 py-2.5">Peserta</th>
+                      <th className="px-3 py-2.5">Keterangan</th>
+                      <th className="w-[26%] px-3 py-2.5">Kontak</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredRows.map((row) => (
-                      <tr key={row.rowNum} className="hover:bg-slate-50/60 transition-all">
-                        <td className="py-3 px-3 text-center text-slate-400 font-mono">{row.rowNum}</td>
-                        <td className="py-3 px-3 font-bold text-slate-800">{row.firstName}</td>
-                        <td className="py-3 px-3 font-bold text-slate-800">{row.lastName}</td>
-                        <td className="py-3 px-3 text-slate-600 font-medium">{row.companyName}</td>
-                        <td className="py-3 px-3 text-slate-600">{row.jobTitle}</td>
-                        <td className="py-3 px-3 text-slate-500 font-mono">{row.email}</td>
-                        <td className="py-3 px-3 text-slate-500 font-mono">{row.mobilePhone}</td>
-                        <td className="py-3 px-3 text-slate-500">
+                  <tbody className="divide-y divide-slate-200 [overflow-wrap:anywhere] max-sm:block">
+                    {filteredRows.slice(0, visibleRows).map((row) => (
+                      <tr key={row.rowNum} className="align-top leading-5 hover:bg-slate-50 max-sm:block max-sm:py-2 max-sm:[&>td]:block max-sm:[&>td]:py-0.5">
+                        <td className="px-3 py-3 font-semibold tabular-nums text-slate-700"><span className="sm:sr-only">Baris </span>{row.rowNum}</td>
+                        <td className="px-3 py-3">
+                          <div className="font-semibold text-slate-900">{row.firstName} {row.lastName !== '-' && row.lastName}</div>
+                          {row.companyName !== '-' && <div className="text-slate-600">{row.companyName}</div>}
+                          {row.jobTitle !== '-' && <div className="text-slate-500">{row.jobTitle}</div>}
+                        </td>
+                        <td className="px-3 py-3 text-slate-700">
+                          {row.isIssue && <strong className="block text-red-700">{row.status === 'CONFLICT' ? 'Konflik email' : 'Perlu perbaikan'}</strong>}
                           <p>{row.message}</p>
                           {row.warnings.map(warning => <p key={warning} className="mt-1 text-amber-800">{warning}</p>)}
                           {!row.isIssue && row.missingFields.length > 0 && (
                             <p className="mt-1 text-amber-800">
-                              <strong>{row.status === 'NEW' ? 'Belum lengkap — boleh import.' : 'Kelengkapan Excel.'}</strong>{' '}
+                              <strong>{row.status === 'NEW' && !row.existingContact ? 'Belum lengkap — boleh import.' : 'Kelengkapan Excel.'}</strong>{' '}
                               Belum diisi: {row.missingFields.join(', ')}.
                             </p>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-right">
-                          <span
-                            className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
-                              row.status === 'INCOMPLETE'
-                                ? 'bg-red-50 text-red-600 border-red-200'
-                                : row.status === 'CONFLICT'
-                                ? 'bg-orange-50 text-orange-600 border-orange-200'
-                                : row.status === 'DUPLICATE'
-                                ? 'bg-amber-50 text-amber-600 border-amber-200'
-                                : 'bg-emerald-50 text-emerald-600 border-emerald-200'
-                            }`}
-                          >
-                            {row.status === 'INCOMPLETE' ? 'Perlu perbaikan' : row.status === 'CONFLICT' ? 'Konflik' : row.status === 'DUPLICATE' ? 'Sudah ada' : 'Baru'}
-                          </span>
+                        <td className="px-3 py-3 text-slate-600">
+                          {row.email !== '-' && <div>{row.email}</div>}
+                          {row.mobilePhone !== '-' && <div>{row.mobilePhone}</div>}
+                          {row.email === '-' && row.mobilePhone === '-' && 'Kontak kosong'}
                         </td>
                       </tr>
                     ))}
                     {filteredRows.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="py-10 px-4 text-center text-slate-500">
+                        <td colSpan={4} className="px-4 py-10 text-center text-slate-500">
                           Tidak ada baris yang cocok dengan filter pencarian.
                         </td>
                       </tr>
                     )}
                   </tbody>
                 </table>
+                {filteredRows.length > visibleRows && (
+                  <button type="button" onClick={() => setVisibleRows(n => n + 50)}
+                    className="w-full border-t border-slate-200 p-3 text-sm font-medium text-blue-700 hover:bg-blue-50">
+                    Lihat {Math.min(50, filteredRows.length - visibleRows)} baris lagi ({visibleRows} dari {filteredRows.length})
+                  </button>
+                )}
               </div>
             </div>
 
             {isImportingParticipants && (
               <div className="space-y-2 shrink-0">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-semibold text-slate-600">Mengimpor participant ke event...</span>
+                  <span className="text-xs font-semibold text-slate-600">Mengimpor peserta ke event...</span>
                   <span className="text-xs font-bold text-[#5b5fc7] tabular-nums">{importParticipantsProgress}%</span>
                 </div>
                 <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
@@ -617,15 +615,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             )}
 
             </div>
-            <div className="ms-modal-footer justify-between">
-              <button
+            <div className="ms-modal-footer">
+              {saveError && <p role="alert" className="max-h-24 w-full overflow-y-auto text-sm text-red-800">{saveError}</p>}
+              {!saveUnconfirmed && <button
                 type="button"
                 onClick={resetState}
-                className="ms-modal-secondary px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold rounded-md transition-all"
+                className="ms-modal-secondary mr-auto"
                 disabled={isImportingParticipants}
               >
-                Kembali ke Upload
-              </button>
+                Ganti file
+              </button>}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -633,17 +632,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   className="ms-modal-secondary px-4 py-2 hover:bg-slate-100 text-slate-600 text-sm font-medium rounded-md transition-all"
                   disabled={isImportingParticipants}
                 >
-                  Batal
+                  {saveUnconfirmed ? 'Tutup' : 'Batal'}
                 </button>
-                <button
+                {!saveUnconfirmed && <button
                   type="button"
-                  onClick={() => { if (destination && destination === importPreview.destination) onImport(destination); }}
+                  onClick={confirmImport}
                   disabled={isImportingParticipants || importPreview.issuesCount > 0 || !destination || destination !== importPreview.destination}
-                  className="ms-modal-primary px-5 py-2 bg-[#5b5fc7] hover:bg-[#4f52b2] active:bg-blue-700 text-white text-sm font-bold rounded-md flex items-center gap-2 transition-all disabled:opacity-50 shadow-sm"
+                  className="ms-modal-primary disabled:opacity-50"
                 >
                   {isImportingParticipants ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   Mulai Import
-                </button>
+                </button>}
               </div>
             </div>
           </div>

@@ -129,12 +129,13 @@ export function createTagtogHandlers(config: TagtogConfig, dependencies: Depende
   }
   async function upstream(endpoint: string, options: RequestInit = {}) {
     const isEmsSync = options.method === 'POST' && /^\/api\/events\/[1-9]\d*\/sync-ems(?:\/preview)?$/.test(endpoint);
+    const isEventImport = options.method === 'POST' && /^\/api\/events\/[1-9]\d*\/participants\/import(?:\/validate)?$/.test(endpoint);
     return fetcher(backend!.origin + endpoint, {
       ...options,
       cache: 'no-store',
       credentials: 'omit',
       redirect: 'manual',
-      signal: AbortSignal.timeout(isEmsSync ? 30_000 : 10_000),
+      signal: AbortSignal.timeout(isEventImport ? 45_000 : isEmsSync ? 30_000 : 10_000),
     });
   }
   async function revoke(token: string) {

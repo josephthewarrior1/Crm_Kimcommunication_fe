@@ -243,12 +243,19 @@ export class ApiService {
             message = JSON.stringify(errorData.message);
           }
         } catch {
-          // If not JSON, use the raw response text
-          message = text;
+          // Reverse proxies can return a complete HTML page instead of an API error.
+          if (!/text\/html/i.test(response.headers?.get('content-type') || '') && !/^\s*</.test(text)) {
+            message = text;
+          }
         }
       }
     } catch {
       // Fallback to default message on error reading response text
+    }
+
+    if (/<!doctype\s+html\b|<html\b/i.test(message)) {
+      message = `HTTP ${response.status}: ${response.statusText}`;
+      code = undefined;
     }
 
     // Friendly fallback for 401 Unauthorized

@@ -452,7 +452,7 @@ test('proxy supplies its own bearer and never forwards browser cookies or author
   assert.equal(proxied.init.redirect, 'manual');
 });
 
-test('only EMS preview and confirmation writes get the longer upstream deadline', async t => {
+test('longer CRM deadlines are limited to EMS sync and participant Excel POSTs', async t => {
   const timeouts = t.mock.method(AbortSignal, 'timeout');
   const f = fixture();
   const { cookie, session } = await login(f);
@@ -461,6 +461,11 @@ test('only EMS preview and confirmation writes get the longer upstream deadline'
     ['/api/events/7/sync-ems/preview', 'POST', 30_000],
     ['/api/events/7/sync-ems', 'POST', 30_000],
     ['/api/events/7/sync-ems', 'GET', 10_000],
+    ['/api/events/34/participants/import/validate', 'POST', 45_000],
+    ['/api/events/34/participants/import', 'POST', 45_000],
+    ['/api/events/34/participants/import', 'GET', 10_000],
+    ['/api/events/34/participants/import/other', 'POST', 10_000],
+    ['/api/events/0/participants/import', 'POST', 10_000],
     ['/api/events/7', 'PUT', 10_000],
   ]) {
     const response = await f.handlers.proxy(request('/api/crm' + pathname, { method, headers }));

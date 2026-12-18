@@ -58,7 +58,7 @@ async function mount(rows, deferPreview = false, destination = 'participant') {
   return {
     calls, messages, content: () => text(tree), applied: () => applied, closed: () => closed,
     button: label => nodes(tree).find(node => node.type === 'button' && text(node).includes(label)),
-    closeButton: () => nodes(tree).find(node => node.props?.['aria-label'] === 'Tutup import peserta'),
+    closeButton: () => nodes(tree).find(node => node.props?.['aria-label'] === 'Tutup impor peserta'),
     async preview() { await nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settle(); },
     async beginPreview() {
       const work = nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settle();

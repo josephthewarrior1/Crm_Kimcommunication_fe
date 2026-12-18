@@ -7,7 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { crmService } from '../../../lib/services/crmService';
 import { Event, EmsSource, EventParticipant, Database, AppUser } from '../../../lib/types';
-import { CalendarDays, Plus, Loader2, UserPlus, Users, Edit2, Trash2, Download, ArrowLeft, Search, Eye, CheckCircle, Upload, RefreshCw, Columns, Crown } from 'lucide-react';
+import { CalendarDays, Database as DatabaseIcon, Plus, Loader2, UserPlus, Users, Edit2, Trash2, Download, ArrowLeft, Search, Eye, CheckCircle, Upload, RefreshCw, Columns, Crown } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../../lib/context/AuthContext';
 import * as XLSX from 'xlsx';
@@ -899,13 +899,14 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
         destination,
         activeTab
       );
+      if (result?.eventId !== selectedEvent.id || !Number.isInteger(result.addedParticipants)) {
+        throw new Error('CRM belum mengonfirmasi hasil impor.');
+      }
       setImportParticipantsProgress(100);
       toast.success(`Impor selesai! Ditambahkan: ${result.addedParticipants}. Sudah ada/skip: ${result.skippedParticipants}. Total dibaca: ${result.totalRows}.`);
       setIsImportParticipantsModalOpen(false);
       setImportParticipantsFile(null);
-      await loadData();
-    } catch (err: any) {
-      toast.error(err.message || 'Gagal memproses file Excel.');
+      loadData();
     } finally {
       setIsImportingParticipants(false);
       setImportParticipantsProgress(0);
@@ -1612,10 +1613,29 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
             onManage={isAdmin && !isViewer ? () => setIsManagePicsModalOpen(true) : undefined}
           />
 
-          {/* Tab Switcher & Participant Action Buttons */}
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-6 gap-4 shrink-0">
-            <div className="flex gap-1 overflow-x-auto pb-1 md:pb-0 bg-slate-100 p-1 rounded-lg">
+          <section aria-label="Sumber dan tujuan data peserta" className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-lg border border-slate-200 bg-white px-4 py-3 sm:px-5">
+            {tagtogSsoEnabled && isAdmin && <OfficeEmsSourceButton
+              eventId={selectedEvent.emsSource === 'TAGTOG' ? selectedEvent.emsEventId : null}
+              onEdit={() => openEditEventModal(selectedEvent)} />}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="flex items-center gap-3">
+                <DatabaseIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-blue-600" />
+                <div>
+                  <p className="text-xs text-slate-600">Tujuan import &amp; sync</p>
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">
+                    {selectedEvent.syncDestination === 'participant' ? 'Database Peserta' : selectedEvent.syncDestination === 'company' ? 'Database Perusahaan' : 'Belum ditentukan'}
+                  </p>
+                </div>
+              </div>
+              {!isViewer && !selectedEvent.syncDestination && <button type="button" onClick={() => openEditEventModal(selectedEvent)} className="text-sm font-semibold text-blue-700 hover:underline">Atur jenis event</button>}
+            </div>
+          </section>
+
+          {/* Keep the tab group intact when the actions need a second row. */}
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div role="group" aria-label="Tahap peserta" className="flex w-full min-w-0 flex-wrap gap-1 rounded-lg bg-slate-100 p-1 sm:w-auto [&>button]:grow [&>button]:justify-center max-sm:[&>button]:px-2">
               <button
+                aria-pressed={activeTab === 'request'}
                 onClick={() => handleSwitchTab('request')}
                 className={`px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
                   activeTab === 'request'
@@ -1626,6 +1646,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
                 Data List
               </button>
               <button
+                aria-pressed={activeTab === 'pre_event'}
                 onClick={() => handleSwitchTab('pre_event')}
                 className={`px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
                   activeTab === 'pre_event'
@@ -1636,6 +1657,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
                 Pre-Event
               </button>
               <button
+                aria-pressed={activeTab === 'reminder'}
                 onClick={() => handleSwitchTab('reminder')}
                 className={`px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
                   activeTab === 'reminder'
@@ -1646,6 +1668,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
                 Reminder
               </button>
               <button
+                aria-pressed={activeTab === 'reminder_dday'}
                 onClick={() => handleSwitchTab('reminder_dday')}
                 className={`px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
                   activeTab === 'reminder_dday'
@@ -1656,6 +1679,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
                 Reminder Dday
               </button>
               <button
+                aria-pressed={activeTab === 'declined'}
                 onClick={() => handleSwitchTab('declined')}
                 className={`px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap flex items-center gap-2 ${
                   activeTab === 'declined'
@@ -1673,14 +1697,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
             </div>
 
             {/* Participant Management Buttons */}
-            <div className="flex flex-wrap items-center gap-2 pb-2 md:pb-0 self-start md:self-auto">
-              <span className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                Tujuan import &amp; sync: <strong>{selectedEvent.syncDestination === 'participant' ? 'Database Peserta' : selectedEvent.syncDestination === 'company' ? 'Database Perusahaan' : 'Belum ditentukan'}</strong>
-              </span>
-              {!isViewer && !selectedEvent.syncDestination && <button type="button" onClick={() => openEditEventModal(selectedEvent)} className="text-sm font-semibold text-blue-700 underline">Atur jenis event</button>}
-              {tagtogSsoEnabled && isAdmin && <OfficeEmsSourceButton
-                eventId={selectedEvent.emsSource === 'TAGTOG' ? selectedEvent.emsEventId : null}
-                onEdit={() => openEditEventModal(selectedEvent)} />}
+            <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden max-sm:w-full max-sm:[&>button]:grow">
               {(!tagtogSsoEnabled || (isAdmin && selectedEvent.emsSource === 'TAGTOG')) && !isViewer && Number(selectedEvent.emsEventId) > 0 && (
                 <button
                   type="button"
@@ -2140,7 +2157,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
       />
 
       {/* Excel Import Modal */}
-      <ExcelImportModal
+      {isImportParticipantsModalOpen && <ExcelImportModal
         key={`${selectedEvent?.id || ''}:${selectedEvent?.syncDestination || ''}:${activeTab}`}
         eventDestination={selectedEvent?.syncDestination || undefined}
         onConfigureEvent={() => {
@@ -2149,9 +2166,10 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
           if (selectedEvent) openEditEventModal(selectedEvent);
         }}
         isOpen={isImportParticipantsModalOpen}
-        onClose={() => {
+        onClose={(refreshParticipants) => {
           setIsImportParticipantsModalOpen(false);
           setImportParticipantsFile(null);
+          if (refreshParticipants) loadData();
         }}
         eventId={selectedEvent?.id}
         importParticipantsFile={importParticipantsFile}
@@ -2161,7 +2179,7 @@ function EventsWorkspace({ auth }: { auth: ReturnType<typeof useAuth> }) {
         activeTab={activeTab}
         onImport={handleImportParticipantsExcel}
         onDownloadTemplate={handleDownloadTemplate}
-      />
+      />}
 
       {/* Engagement History Modal */}
       {selectedEngagementParticipant && (

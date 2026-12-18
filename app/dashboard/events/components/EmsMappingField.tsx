@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { CalendarDays, RefreshCw } from 'lucide-react';
 import { crmService } from '../../../../lib/services/crmService';
 import type { EmsSource } from '../../../../lib/types';
 import { EmsEventSelector } from './EmsEventSelector';
@@ -19,10 +19,18 @@ export function OfficeEmsSourceButton({ eventId, onEdit }: { eventId?: number | 
     });
     return () => controller.abort();
   }, [eventId]);
-  return <div className="flex flex-wrap items-center gap-2">
-    {!!eventId && <span className="text-sm text-slate-700">Sumber EMS · <strong>{label?.id === eventId ? label.name : 'Memuat nama…'}</strong></span>}
+  return <div className="flex min-w-0 flex-[1_1_25rem] flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="flex min-w-0 flex-[1_1_15rem] items-center gap-3">
+      <CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0 text-blue-600" />
+      <div className="min-w-0">
+        <p className="text-xs text-slate-600">Sumber EMS</p>
+        <p className="mt-0.5 text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">
+          {!eventId ? 'Belum dipilih' : label?.id === eventId ? label.name : 'Memuat nama…'}
+        </p>
+      </div>
+    </div>
     <button type="button" onClick={onEdit}
-      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+      className="rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
       {eventId ? 'Ubah sumber EMS' : 'Pilih event EMS'}
     </button>
   </div>;
@@ -35,21 +43,20 @@ export function EmsMappingField({ source, onSourceChange, eventId, onEventIdChan
 }) {
   const sourceId = useId();
   const [revision, setRevision] = useState(0);
-  const [list, setList] = useState<{ source: EmsSource; items: { id: number; name: string }[]; status: 'loading' | 'ready' | 'error'; error: string }>({ source, items: [], status: 'loading', error: '' });
+  const [list, setList] = useState<{ source: EmsSource; revision: number; items: { id: number; name: string }[]; status: 'loading' | 'ready' | 'error'; error: string }>({ source, revision, items: [], status: 'loading', error: '' });
   useEffect(() => {
     if (tagtogSsoEnabled && !officeAdmin) return;
     let active = true;
-    setList({ source, items: [], status: 'loading', error: '' });
     const request = tagtogSsoEnabled ? crmService.getOfficeEmsEvents() : crmService.getEmsEvents(source);
     request.then(items => {
-      if (active) setList({ source, items, status: 'ready', error: '' });
+      if (active) setList({ source, revision, items, status: 'ready', error: '' });
     }).catch(error => {
       const message = error instanceof Error && error.message !== 'Failed to fetch' ? error.message : 'Backend CRM belum dapat dihubungi. Daftar event akan dimuat setelah backend terhubung.';
-      if (active) setList({ source, items: [], status: 'error', error: message });
+      if (active) setList({ source, revision, items: [], status: 'error', error: message });
     });
     return () => { active = false; };
   }, [source, revision, officeAdmin]);
-  const current = list.source === source;
+  const current = list.source === source && list.revision === revision;
   const ready = current && list.status === 'ready';
   const loading = !current || list.status === 'loading';
   if (tagtogSsoEnabled && officeAdmin) return <fieldset className="space-y-2 rounded-lg border border-slate-200 p-3">
